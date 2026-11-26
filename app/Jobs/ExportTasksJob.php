@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Enums\ExportFormat;
 use App\Jobs\Concerns\DeliversExport;
+use App\Jobs\Contracts\HasImportExportSlot;
 use App\Models\Organization;
 use App\Models\Task;
 use App\Services\TaskExportWriter;
@@ -19,7 +20,7 @@ use Illuminate\Support\Collection;
  * It runs on the `exports` queue of the long-running connection (a Horizon supervisor listens there, with a timeout
  * above the one of this job) and reads the tasks 500 at a time, in the order of the given ids.
  */
-class ExportTasksJob implements ShouldQueue
+class ExportTasksJob implements HasImportExportSlot, ShouldQueue
 {
     use DeliversExport;
     use Queueable;

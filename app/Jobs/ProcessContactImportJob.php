@@ -6,6 +6,7 @@ use App\Enums\ImportMode;
 use App\Exceptions\UnreadableImportFileException;
 use App\Jobs\Concerns\HoldsImportExportSlot;
 use App\Jobs\Concerns\ReportsImportResults;
+use App\Jobs\Contracts\HasImportExportSlot;
 use App\Jobs\Middleware\ReleasesImportExportSlot;
 use App\Jobs\Middleware\WithTenantContext;
 use App\Models\Segment;
@@ -40,7 +41,7 @@ use Throwable;
  *
  * The import holds one slot of {@see ImportExportLimits} from the moment it is queued until it ends.
  */
-class ProcessContactImportJob implements ShouldQueue
+class ProcessContactImportJob implements HasImportExportSlot, ShouldQueue
 {
     use HoldsImportExportSlot;
     use Queueable;

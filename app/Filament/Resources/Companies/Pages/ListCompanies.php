@@ -132,8 +132,7 @@ class ListCompanies extends ListRecords
 
                     $mode = ImportMode::fromState($data['mode'] ?? ImportMode::CreateOnly);
 
-                    ProcessCompanyImportJob::dispatch($path, $orgId, $userId, $mode)
-                        ->holdingSlot(ImportExportLimits::IMPORTS, $slot);
+                    dispatch((new ProcessCompanyImportJob($path, $orgId, $userId, $mode))->holdingSlot(ImportExportLimits::IMPORTS, $slot));
 
                     SecurityLog::info('data.import_queued', auth()->user(), [
                         'list' => 'companies',

@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Enums\ExportFormat;
 use App\Jobs\Concerns\DeliversExport;
+use App\Jobs\Contracts\HasImportExportSlot;
 use App\Models\Company;
 use App\Models\CompanyCustomField;
 use App\Services\CompanyExportWriter;
@@ -18,7 +19,7 @@ use Illuminate\Support\Collection;
  * It runs on the `exports` queue of the long-running connection (a Horizon supervisor listens there, with a timeout
  * above the one of this job) and reads the companies 500 at a time, in the order of the given ids.
  */
-class ExportCompaniesJob implements ShouldQueue
+class ExportCompaniesJob implements HasImportExportSlot, ShouldQueue
 {
     use DeliversExport;
     use Queueable;

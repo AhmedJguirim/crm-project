@@ -4,6 +4,7 @@ namespace App\Filament\Pages\Auth;
 
 use App\Actions\Account\ChangePassword;
 use App\Actions\Account\DeleteUserAccount;
+use App\Models\User;
 use App\Support\Auth\EmailChanges;
 use App\Support\Auth\UniqueUserEmail;
 use App\Support\NotificationText;
@@ -26,6 +27,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
+use LogicException;
 use SensitiveParameter;
 
 /**
@@ -41,6 +43,20 @@ class EditProfile extends BaseEditProfile
     public static function isEmailVerificationRequired(Panel $panel): bool
     {
         return false;
+    }
+
+    /**
+     * Narrows Filament's `Authenticatable&Model` to the app's {@see User}, the only model the panel authenticates.
+     */
+    public function getUser(): User
+    {
+        $user = parent::getUser();
+
+        if (! $user instanceof User) {
+            throw new LogicException('The profile page expects an '.User::class.' to be signed in.');
+        }
+
+        return $user;
     }
 
     public function form(Schema $schema): Schema

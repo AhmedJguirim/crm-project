@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Enums\Currency;
 use App\Enums\ExportFormat;
 use App\Jobs\Concerns\DeliversExport;
+use App\Jobs\Contracts\HasImportExportSlot;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
 use App\Models\Organization;
@@ -22,7 +23,7 @@ use Illuminate\Support\Collection;
  * It runs on the `exports` queue of the long-running connection (a Horizon supervisor listens there, with a timeout
  * above the one of this job) and reads the invoices 500 at a time, in the order of the given ids.
  */
-class ExportInvoicesJob implements ShouldQueue
+class ExportInvoicesJob implements HasImportExportSlot, ShouldQueue
 {
     use DeliversExport;
     use Queueable;

@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Enums\Currency;
 use App\Enums\ExportFormat;
 use App\Jobs\Concerns\DeliversExport;
+use App\Jobs\Contracts\HasImportExportSlot;
 use App\Models\Deal;
 use App\Models\Organization;
 use App\Services\DealExportWriter;
@@ -20,7 +21,7 @@ use Illuminate\Support\Collection;
  * It runs on the `exports` queue of the long-running connection (a Horizon supervisor listens there, with a timeout
  * above the one of this job) and reads the deals 500 at a time, in the order of the given ids.
  */
-class ExportDealsJob implements ShouldQueue
+class ExportDealsJob implements HasImportExportSlot, ShouldQueue
 {
     use DeliversExport;
     use Queueable;

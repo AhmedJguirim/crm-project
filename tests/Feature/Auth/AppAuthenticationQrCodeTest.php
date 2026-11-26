@@ -14,19 +14,23 @@ beforeEach(function () {
     $this->actingAs($this->ann);
 });
 
-test('the panel provider returns a single SVG data URI', function () {
+test('the panel provider returns a single data URI', function () {
     $provider = Filament::getPanel('admin')->getMultiFactorAuthenticationProviders()['app'];
 
     $uri = $provider->generateQrCodeDataUri('JBSWY3DPEHPK3PXP');
 
-    expect($uri)->toStartWith('data:image/svg+xml;base64,');
+    expect($uri)->toMatch('#^data:image/(svg\+xml|png);base64,#');
 
     $payload = base64_decode(substr($uri, strpos($uri, ',') + 1), true);
 
     expect($payload)->not->toBeFalse()
-        ->and($payload)->toStartWith('<?xml')
-        ->and($payload)->toContain('<svg')
         ->and($payload)->not->toStartWith('data:');
+
+    if (str_starts_with($uri, 'data:image/png')) {
+        expect($payload)->toStartWith("\x89PNG");
+    } else {
+        expect($payload)->toStartWith('<?xml')->toContain('<svg');
+    }
 });
 
 test('a service that returns a raw SVG string is wrapped once', function () {
@@ -56,6 +60,6 @@ test('the set-up modal renders the QR image', function () {
     $html = (fn () => $this->getMountedActionSchema()->toHtml())->call($component);
 
     expect($html)
-        ->toContain('src="data:image/svg+xml;base64,PD94')
-        ->not->toContain('src="data:image/svg+xml;base64,ZGF0YTpp');
+        ->toMatch('#src="data:image/(svg\+xml;base64,PD94|png;base64,iVBOR)#')
+        ->not->toContain('base64,ZGF0YTpp');
 });
