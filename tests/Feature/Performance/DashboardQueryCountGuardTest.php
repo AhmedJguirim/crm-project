@@ -28,15 +28,21 @@ use App\Filament\Widgets\DashboardV2\OwnerPerformanceWidget;
 use App\Filament\Widgets\DashboardV2\TaskStatusWidget;
 use App\Filament\Widgets\DealForecastWidget;
 use App\Filament\Widgets\DealsNeedingAttentionWidget;
+use App\Filament\Widgets\KpiOverviewWidget;
+use App\Filament\Widgets\MoneyOwedWidget;
 use App\Filament\Widgets\MyDealsClosingWidget;
 use App\Filament\Widgets\MyTasksWidget;
 use App\Filament\Widgets\OverdueInvoicesWidget;
+use App\Filament\Widgets\Reports\LostReasonsWidget;
 use App\Filament\Widgets\Reports\StageConversionWidget;
 use App\Filament\Widgets\Reports\TeamActivityWidget;
+use App\Filament\Widgets\RevenueByMonthWidget;
 use App\Models\Activity;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
+use App\Models\InvoicePayment;
+use App\Models\LostReason;
 use App\Models\Task;
 use App\Models\User;
 use App\Services\Deals\DealStageMover;
@@ -641,6 +647,73 @@ function guardedMemberWonDeals(int $from, int $to): void
     }
 }
 
+/**
+ * One deal of 1000 per number lost now, odd numbers with their own reason "Guard Reason {n}", even numbers without a reason.
+ */
+function guardedLostDeals(int $from, int $to): void
+{
+    $me = test()->user;
+    $organization = test()->org;
+
+    foreach (range($from, $to) as $i) {
+        $contact = Contact::factory()->create(['organization_id' => $organization->id, 'name' => "Guard Contact {$i}"]);
+        $reasonId = $i % 2 === 1
+            ? LostReason::factory()->create(['organization_id' => $organization->id, 'name' => "Guard Reason {$i}"])->id
+            : null;
+
+        Deal::factory()->create([
+            'organization_id' => $organization->id,
+            'created_by' => $me->id,
+            'owner_id' => $me->id,
+            'contact_id' => $contact->id,
+            'title' => "Guard Lost Deal {$i}",
+            'value' => 1000,
+            ...DealStageMover::attributesFor(pipelineStageNamed($organization->id, 'Lost')),
+            'lost_reason_id' => $reasonId,
+        ]);
+    }
+}
+
+/**
+ * One sent invoice of 1000 per number with one payment of 100, paid on 15 November (odd numbers) or 15 October (even numbers).
+ */
+function guardedCashPayments(int $from, int $to): void
+{
+    $me = test()->user;
+    $organization = test()->org;
+
+    foreach (range($from, $to) as $i) {
+        $contact = Contact::factory()->create(['organization_id' => $organization->id, 'name' => "Guard Contact {$i}"]);
+
+        $invoice = Invoice::factory()->create([
+            'organization_id' => $organization->id,
+            'contact_id' => $contact->id,
+            'created_by' => $me->id,
+            'invoice_number' => "INV-C{$i}",
+            'status' => InvoiceStatus::Sent,
+            'amount' => 1000,
+            'amount_paid' => 0,
+            'paid_at' => null,
+            'due_at' => '2026-12-01',
+        ]);
+
+        InvoicePayment::factory()->create([
+            'invoice_id' => $invoice->id,
+            'amount' => '100.00',
+            'paid_on' => $i % 2 === 1 ? '2026-11-15' : '2026-10-15',
+        ]);
+    }
+}
+
+/**
+ * The closed deals and cash payments of the key figures.
+ */
+function guardedKpiFigures(int $from, int $to): void
+{
+    guardedClosedDeals($from, $to);
+    guardedCashPayments($from, $to);
+}
+
 test('the dashboard runs the same number of queries with 2 and 9 records', function (Closure $seed, Closure $target, array $proof) {
     $seed = $seed();
     $call = $target();
@@ -959,5 +1032,49 @@ test('the dashboard runs the same number of queries with 2 and 9 records', funct
             return $component;
         },
         ['Guard Member 9' => 900, 'Guard Member 5' => 500, 'Guard Member 1' => 100],
+    ],
+    'lost reasons' => [
+        fn (): Closure => fn (int $from, int $to) => guardedLostDeals($from, $to),
+        fn (): Closure => function (array $proof) {
+            $component = Livewire::test(LostReasonsWidget::class);
+
+            expect(chartPointsOf($component))->toMatchArray($proof);
+
+            return $component;
+        },
+        ['Guard Reason 9' => 1, 'Guard Reason 1' => 1, 'No reason given' => 4],
+    ],
+    'key figures' => [
+        fn (): Closure => fn (int $from, int $to) => guardedKpiFigures($from, $to),
+        fn (): Closure => function (array $proof) {
+            $component = Livewire::test(KpiOverviewWidget::class);
+
+            expect(statValuesOf($component))->toMatchArray($proof);
+
+            return $component;
+        },
+        ['Revenue Won This Month' => '$5,000.00', 'Win Rate This Month' => '56%', 'New Deals This Month' => '9', 'Cash Collected This Month' => '$500.00', 'New Contacts This Month' => '18'],
+    ],
+    'money owed' => [
+        fn (): Closure => fn (int $from, int $to) => guardedOverdueInvoices($from, $to),
+        fn (): Closure => function (array $proof) {
+            $component = Livewire::test(MoneyOwedWidget::class);
+
+            expect(statValuesOf($component))->toMatchArray($proof);
+
+            return $component;
+        },
+        ['Outstanding' => '$900.00', 'Not due yet' => '$0.00', '1–30 days late' => '$900.00', 'Over 90 days late' => '$0.00'],
+    ],
+    'revenue by month' => [
+        fn (): Closure => fn (int $from, int $to) => guardedCashPayments($from, $to),
+        fn (): Closure => function (array $proof) {
+            $component = Livewire::test(RevenueByMonthWidget::class);
+
+            expect(chartPointsOf($component))->toMatchArray($proof);
+
+            return $component;
+        },
+        ['Nov 2026' => 500.0, 'Oct 2026' => 400.0, 'Dec 2025' => 0.0],
     ],
 ]);
