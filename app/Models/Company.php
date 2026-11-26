@@ -58,7 +58,32 @@ class Company extends Model
             'industry' => CompanyIndustry::class,
             'employees' => 'integer',
             'annual_revenue' => 'decimal:2',
+            'merged_at' => 'datetime',
+            'merge_snapshot' => 'array',
         ];
+    }
+
+    public function isMerged(): bool
+    {
+        return $this->merged_into_id !== null;
+    }
+
+    /**
+     * The company this one was merged into.
+     *
+     * @return BelongsTo<Company, $this>
+     */
+    public function mergedInto(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'merged_into_id')->withTrashed();
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function mergedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'merged_by_id');
     }
 
     protected static function booted(): void

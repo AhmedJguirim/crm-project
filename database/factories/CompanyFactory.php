@@ -20,4 +20,14 @@ class CompanyFactory extends Factory
             'custom_field_values' => [],
         ];
     }
+
+    public function mergedInto(Company $survivor): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'organization_id' => $survivor->organization_id,
+            'merged_into_id' => $survivor->id,
+            'merged_at' => now(),
+            'deleted_at' => now(),
+        ]);
+    }
 }

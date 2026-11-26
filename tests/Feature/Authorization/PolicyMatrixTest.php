@@ -181,7 +181,9 @@ describe('policies', function () {
             ->and(Gate::forUser($user)->allows('refund', authorizationRecord(Invoice::class, $this->acme)))->toBe($allowed)
             ->and(Gate::forUser($user)->allows('exportReports', $this->acme))->toBe($allowed)
             ->and(Gate::forUser($user)->allows('merge', authorizationRecord(Contact::class, $this->acme)))->toBe($allowed)
-            ->and(Gate::forUser($user)->allows('mergeAny', Contact::class))->toBe($allowed);
+            ->and(Gate::forUser($user)->allows('mergeAny', Contact::class))->toBe($allowed)
+            ->and(Gate::forUser($user)->allows('merge', authorizationRecord(Company::class, $this->acme)))->toBe($allowed)
+            ->and(Gate::forUser($user)->allows('mergeAny', Company::class))->toBe($allowed);
     })->with([
         'viewer' => [OrganizationRole::Viewer, false],
         'member' => [OrganizationRole::Member, false],
@@ -195,6 +197,28 @@ describe('policies', function () {
         expect(Gate::forUser($stranger)->allows('merge', authorizationRecord(Contact::class, $this->acme)))->toBeFalse()
             ->and(Gate::forUser($stranger)->allows('mergeAny', Contact::class))->toBeFalse();
     });
+
+    it('refuses to merge companies to a member of another organization', function () {
+        $stranger = ($this->userWith)(OrganizationRole::Owner, Organization::factory()->create());
+
+        expect(Gate::forUser($stranger)->allows('merge', authorizationRecord(Company::class, $this->acme)))->toBeFalse()
+            ->and(Gate::forUser($stranger)->allows('mergeAny', Company::class))->toBeFalse();
+    });
+
+    it('refuses to restore a merged company to every role, and still restores a plain trashed one for admins', function (OrganizationRole $role, bool $allowed) {
+        $user = ($this->userWith)($role);
+        $survivor = authorizationRecord(Company::class, $this->acme);
+        $merged = Company::factory()->mergedInto($survivor)->create();
+        $trashed = Company::factory()->create(['organization_id' => $this->acme->id, 'deleted_at' => now()]);
+
+        expect(Gate::forUser($user)->allows('restore', $merged))->toBeFalse()
+            ->and(Gate::forUser($user)->allows('restore', $trashed))->toBe($allowed);
+    })->with([
+        'viewer' => [OrganizationRole::Viewer, false],
+        'member' => [OrganizationRole::Member, false],
+        'admin' => [OrganizationRole::Admin, true],
+        'owner' => [OrganizationRole::Owner, true],
+    ]);
 
     it('refuses to restore a merged contact to every role, and still restores a plain trashed one for admins', function (OrganizationRole $role, bool $allowed) {
         $user = ($this->userWith)($role);

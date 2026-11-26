@@ -3,13 +3,15 @@
 namespace App\Policies;
 
 use App\Models\User;
+use Illuminate\Database\Eloquent\Model;
 
 /**
- * See TenantModelPolicy for what each role can do. Importing and exporting companies is for admins and the owner.
+ * See TenantModelPolicy for what each role can do. Importing, exporting and merging companies is for admins and the owner.
+ * A merged company can never be restored: the merge is the audit trail and there is no unmerge.
  */
 class CompanyPolicy extends TenantModelPolicy
 {
-    protected array $manageAbilities = ['delete', 'restore', 'deleteAny', 'restoreAny', 'import', 'export'];
+    protected array $manageAbilities = ['delete', 'restore', 'deleteAny', 'restoreAny', 'import', 'export', 'merge', 'mergeAny'];
 
     public function import(User $user): bool
     {
@@ -19,5 +21,24 @@ class CompanyPolicy extends TenantModelPolicy
     public function export(User $user): bool
     {
         return $this->can($user, 'export', null);
+    }
+
+    public function mergeAny(User $user): bool
+    {
+        return $this->can($user, 'mergeAny', null);
+    }
+
+    public function merge(User $user, Model $record): bool
+    {
+        return $this->can($user, 'merge', $record);
+    }
+
+    public function restore(User $user, Model $record): bool
+    {
+        if ($record->getAttribute('merged_into_id') !== null) {
+            return false;
+        }
+
+        return parent::restore($user, $record);
     }
 }

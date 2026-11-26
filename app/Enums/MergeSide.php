@@ -3,7 +3,7 @@
 namespace App\Enums;
 
 /**
- * Which of the two contacts of a merge a field takes its value from.
+ * Which of the two records of a merge (contacts or companies) a field takes its value from.
  */
 enum MergeSide: string
 {
