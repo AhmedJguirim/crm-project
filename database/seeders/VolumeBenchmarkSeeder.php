@@ -4,14 +4,12 @@ namespace Database\Seeders;
 
 use App\Enums\DealStatus;
 use App\Enums\OrganizationRole;
-use App\Jobs\SyncSegmentMembership;
 use App\Models\Activity;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\Organization;
-use App\Models\Segment;
 use App\Models\Tag;
 use App\Models\Task;
 use App\Models\User;
@@ -55,7 +53,7 @@ class VolumeBenchmarkSeeder extends Seeder
 
     /**
      * Seeds the benchmark organization with `$contacts` contacts and the volumes derived from it (a fifth of it in
-     * companies, deals and tasks, a tenth in invoices, twice as many activities), all in one transaction.
+     * companies, deals and tasks, a tenth in invoices, twice as many activities), all in one transaction. The segment memberships are rebuilt once, by the demo segment syncs: the sync queue runs them after the commit (`after_commit`), when every row exists.
      *
      * @throws RuntimeException When the target database, environment or queue is not the benchmark's, or the benchmark organization already exists.
      */
@@ -79,7 +77,6 @@ class VolumeBenchmarkSeeder extends Seeder
 
             app(TenantContext::class)->run($organization->id, function () use ($organization, $contacts, $owner, $admin, $member): void {
                 $this->seedVolumeRows($organization->id, $contacts, [$owner->id, $admin->id, $member->id]);
-                $this->syncSegments($organization->id);
             });
 
             return $organization;
@@ -328,18 +325,5 @@ class VolumeBenchmarkSeeder extends Seeder
             'invoice_number' => sprintf('BENCH-%05d', $v),
             'contact_id' => $contactIds[($v * 10) % $contacts],
         ]);
-    }
-
-    /**
-     * Rebuilds the memberships of every published segment of the organization once, in this process whatever the
-     * queue (the writes above skipped the per-row resyncs).
-     */
-    private function syncSegments(int $organizationId): void
-    {
-        $segmentIds = Segment::query()->where('organization_id', $organizationId)->where('is_published', true)->pluck('id');
-
-        foreach ($segmentIds as $segmentId) {
-            SyncSegmentMembership::dispatchSync($segmentId);
-        }
     }
 }

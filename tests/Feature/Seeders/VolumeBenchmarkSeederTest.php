@@ -2,6 +2,7 @@
 
 use App\Enums\DealStatus;
 use App\Enums\OrganizationRole;
+use App\Jobs\SyncSegmentMembership;
 use App\Models\Activity;
 use App\Models\Company;
 use App\Models\Contact;
@@ -14,7 +15,9 @@ use App\Models\Task;
 use App\Models\User;
 use App\Support\Tenancy\TenantContext;
 use Database\Seeders\VolumeBenchmarkSeeder;
+use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 
 /**
@@ -115,6 +118,22 @@ test('segment memberships are correct afterwards', function () {
         expect(DB::table('contact_segment')->where('segment_id', $neverContacted->id)->whereIn('contact_id', $benchContactIds)->count())->toBe(0)
             ->and(DB::table('contact_segment')->whereIn('segment_id', $segments->modelKeys())->whereIn('contact_id', $benchContactIds)->count())->toBeGreaterThan(0);
     });
+});
+
+test('each published segment is rebuilt once', function () {
+    $processed = 0;
+    Event::listen(JobProcessed::class, function (JobProcessed $event) use (&$processed): void {
+        if ($event->job->resolveName() === SyncSegmentMembership::class) {
+            $processed++;
+        }
+    });
+
+    $organization = seedBenchmark(50);
+
+    $published = inBenchOrganization($organization, fn (): int => Segment::query()->where('is_published', true)->count());
+
+    expect($published)->toBeGreaterThan(0)
+        ->and($processed)->toBe($published);
 });
 
 test('a second run is refused and leaves the first untouched', function () {
