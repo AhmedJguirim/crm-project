@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Contacts\Pages;
 
+use App\Filament\Actions\MergeContactsAction;
 use App\Filament\Resources\Contacts\ContactResource;
 use App\Filament\Support\CustomFields\HandlesDuplicateCustomFieldValues;
 use App\Jobs\ResyncContactSegments;
@@ -31,6 +32,7 @@ class EditContact extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            MergeContactsAction::mergedIntoLink(),
             DeleteAction::make()
                 ->requiresConfirmation()
                 ->modalHeading('Delete Contact')

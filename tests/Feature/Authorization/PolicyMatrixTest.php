@@ -180,7 +180,8 @@ describe('policies', function () {
             ->and(Gate::forUser($user)->allows('cancel', authorizationRecord(Invoice::class, $this->acme)))->toBe($allowed)
             ->and(Gate::forUser($user)->allows('refund', authorizationRecord(Invoice::class, $this->acme)))->toBe($allowed)
             ->and(Gate::forUser($user)->allows('exportReports', $this->acme))->toBe($allowed)
-            ->and(Gate::forUser($user)->allows('merge', authorizationRecord(Contact::class, $this->acme)))->toBe($allowed);
+            ->and(Gate::forUser($user)->allows('merge', authorizationRecord(Contact::class, $this->acme)))->toBe($allowed)
+            ->and(Gate::forUser($user)->allows('mergeAny', Contact::class))->toBe($allowed);
     })->with([
         'viewer' => [OrganizationRole::Viewer, false],
         'member' => [OrganizationRole::Member, false],
@@ -191,7 +192,8 @@ describe('policies', function () {
     it('refuses to merge contacts to a member of another organization', function () {
         $stranger = ($this->userWith)(OrganizationRole::Owner, Organization::factory()->create());
 
-        expect(Gate::forUser($stranger)->allows('merge', authorizationRecord(Contact::class, $this->acme)))->toBeFalse();
+        expect(Gate::forUser($stranger)->allows('merge', authorizationRecord(Contact::class, $this->acme)))->toBeFalse()
+            ->and(Gate::forUser($stranger)->allows('mergeAny', Contact::class))->toBeFalse();
     });
 
     it('refuses to restore a merged contact to every role, and still restores a plain trashed one for admins', function (OrganizationRole $role, bool $allowed) {

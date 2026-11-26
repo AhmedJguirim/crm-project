@@ -7,6 +7,7 @@ use App\Enums\LeadSource;
 use App\Filament\Actions\AssignOwnerBulkAction;
 use App\Filament\Actions\ExportContactsAction;
 use App\Filament\Actions\LogActivityAction;
+use App\Filament\Actions\MergeContactsAction;
 use App\Filament\Actions\QuickTaskAction;
 use App\Filament\Support\Filters\CreatedDateFilter;
 use App\Filament\Support\Filters\OptionSelectFilter;
@@ -177,6 +178,8 @@ class ContactsTable
                         ->deselectRecordsAfterCompletion(),
 
                     AssignOwnerBulkAction::make('contact', 'Contact owner'),
+
+                    MergeContactsAction::forSelection(),
 
                     ExportContactsAction::forSelection(),
 

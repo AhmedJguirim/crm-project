@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Contacts\Pages;
 
 use App\Filament\Actions\LogActivityAction;
+use App\Filament\Actions\MergeContactsAction;
 use App\Filament\Actions\QuickTaskAction;
 use App\Filament\Resources\Contacts\ContactResource;
 use App\Filament\Resources\Contacts\Widgets\ContactActivityFeed;
@@ -48,6 +49,9 @@ class ViewContact extends Page
     protected function getHeaderActions(): array
     {
         return [
+            MergeContactsAction::mergedIntoLink()
+                ->record($this->getRecord()),
+
             QuickTaskAction::makeForContact($this->getRecord()),
 
             LogActivityAction::forContact(),

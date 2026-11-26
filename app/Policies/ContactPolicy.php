@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Model;
  */
 class ContactPolicy extends TenantModelPolicy
 {
-    protected array $manageAbilities = ['delete', 'restore', 'deleteAny', 'restoreAny', 'import', 'export', 'merge'];
+    protected array $manageAbilities = ['delete', 'restore', 'deleteAny', 'restoreAny', 'import', 'export', 'merge', 'mergeAny'];
 
     public function import(User $user): bool
     {
@@ -21,6 +21,11 @@ class ContactPolicy extends TenantModelPolicy
     public function export(User $user): bool
     {
         return $this->can($user, 'export', null);
+    }
+
+    public function mergeAny(User $user): bool
+    {
+        return $this->can($user, 'mergeAny', null);
     }
 
     public function merge(User $user, Model $record): bool
