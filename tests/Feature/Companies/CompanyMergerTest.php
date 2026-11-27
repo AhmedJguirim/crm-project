@@ -3,6 +3,7 @@
 use App\Data\Segments\SegmentConditionData;
 use App\Data\Segments\SegmentRuleData;
 use App\Enums\CompanyIndustry;
+use App\Enums\ContactAttribute;
 use App\Enums\MergeSide;
 use App\Enums\OrganizationRole;
 use App\Enums\SegmentConditionType;
@@ -70,6 +71,38 @@ function companyMergeSegmentUsing(Organization $org, string $name, Company $comp
     return $published
         ? $factory->published()->withRules($rules)->create()
         : $factory->state(['draft_rules' => collect($rules)->map(fn (SegmentRuleData $rule): array => $rule->toArray())->all()])->create();
+}
+
+/**
+ * @param  array<int, SegmentConditionData>  $conditions
+ */
+function companyMergeConditionSegment(Organization $org, string $name, array $conditions, bool $published = true): Segment
+{
+    $rules = [new SegmentRuleData('rule-1', 'Rule', $conditions)];
+    $factory = Segment::factory()->for($org)->state(['name' => $name]);
+
+    return $published
+        ? $factory->published()->withRules($rules)->create(['last_synced_at' => null])
+        : $factory->withRules($rules)->create(['last_synced_at' => null]);
+}
+
+function companyMergeCondition(SegmentConditionType $type, SegmentOperator $operator): SegmentConditionData
+{
+    return SegmentConditionData::make($type, null, $operator);
+}
+
+/**
+ * @return array<int, Contact>
+ */
+function companyMergeMovedContacts(Organization $org, Company $loser, int $count): array
+{
+    $contacts = Contact::factory()->count($count)->create(['organization_id' => $org->id]);
+
+    foreach ($contacts as $contact) {
+        Activity::factory()->create(['organization_id' => $org->id, 'company_id' => $loser->id, 'contact_id' => $contact->id]);
+    }
+
+    return $contacts->all();
 }
 
 beforeEach(function () {
@@ -222,6 +255,79 @@ describe('linked rows', function () {
 
         Queue::assertPushed(ResyncContactSegments::class, 1);
         Queue::assertPushed(ResyncContactSegments::class, fn (ResyncContactSegments $job): bool => $job->contactId === $eve->id);
+    });
+
+    it('counts the limit on the distinct contacts of activities and deals together', function (int $extra) {
+        $contacts = companyMergeMovedContacts($this->org, $this->loser, CompanyMerger::MAX_CONTACT_RESYNCS + $extra);
+        Deal::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id, 'contact_id' => $contacts[0]->id]);
+        Deal::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id, 'contact_id' => null]);
+        $callers = companyMergeConditionSegment($this->org, 'Callers', [companyMergeCondition(SegmentConditionType::Activity, SegmentOperator::HasHadActivity)]);
+        $winners = companyMergeConditionSegment($this->org, 'Winners', [companyMergeCondition(SegmentConditionType::Deal, SegmentOperator::HasDeal)]);
+        $atGlobex = companyMergeConditionSegment($this->org, 'At Globex', [companyMergeCondition(SegmentConditionType::Company, SegmentOperator::HasAnyCompany)]);
+        $plain = companyMergeConditionSegment($this->org, 'Plain', [SegmentConditionData::make(SegmentConditionType::Attribute, ContactAttribute::Email->value, SegmentOperator::IsNotBlank)]);
+        Queue::fake();
+
+        ($this->merge)();
+
+        Queue::assertPushed(ResyncContactSegments::class, $extra === 0 ? CompanyMerger::MAX_CONTACT_RESYNCS : 0);
+        Queue::assertPushed(SyncSegmentMembership::class, $extra === 0 ? 1 : 3);
+        Queue::assertPushed(SyncSegmentMembership::class, fn (SyncSegmentMembership $job): bool => $job->segmentId === $atGlobex->id);
+        Queue::assertNotPushed(SyncSegmentMembership::class, fn (SyncSegmentMembership $job): bool => $job->segmentId === $plain->id);
+        foreach ([$callers, $winners] as $segment) {
+            $extra === 0
+                ? Queue::assertNotPushed(SyncSegmentMembership::class, fn (SyncSegmentMembership $job): bool => $job->segmentId === $segment->id)
+                : Queue::assertPushed(SyncSegmentMembership::class, fn (SyncSegmentMembership $job): bool => $job->segmentId === $segment->id);
+        }
+    })->with([
+        'at the limit' => [0],
+        'one above the limit' => [1],
+    ]);
+
+    it('skips drafts, unpublished segments and other organizations on the bulk path', function () {
+        companyMergeMovedContacts($this->org, $this->loser, CompanyMerger::MAX_CONTACT_RESYNCS + 1);
+        Segment::factory()->for($this->org)->state(['name' => 'Draft callers'])->published()->create([
+            'rules' => [],
+            'draft_rules' => [(new SegmentRuleData('rule-1', 'Rule', [companyMergeCondition(SegmentConditionType::Activity, SegmentOperator::HasHadActivity)]))->toArray()],
+        ]);
+        companyMergeConditionSegment($this->org, 'Old callers', [companyMergeCondition(SegmentConditionType::Activity, SegmentOperator::HasHadActivity)], false);
+        companyMergeConditionSegment(Organization::factory()->create(), 'Their callers', [companyMergeCondition(SegmentConditionType::Activity, SegmentOperator::HasHadActivity)]);
+        Queue::fake();
+
+        ($this->merge)();
+
+        Queue::assertNothingPushed();
+    });
+
+    it('queues a segment reached by both paths once', function () {
+        companyMergeMovedContacts($this->org, $this->loser, CompanyMerger::MAX_CONTACT_RESYNCS + 1);
+        $mixed = companyMergeConditionSegment($this->org, 'Mixed', [companyMergeCondition(SegmentConditionType::Company, SegmentOperator::HasAnyCompany), companyMergeCondition(SegmentConditionType::Activity, SegmentOperator::HasHadActivity)]);
+        Queue::fake();
+
+        ($this->merge)();
+
+        Queue::assertPushed(SyncSegmentMembership::class, 1);
+        Queue::assertPushed(SyncSegmentMembership::class, fn (SyncSegmentMembership $job): bool => $job->segmentId === $mixed->id);
+        Queue::assertNotPushed(ResyncContactSegments::class);
+    });
+
+    it('queues nothing above the limit when no segment exists', function () {
+        companyMergeMovedContacts($this->org, $this->loser, CompanyMerger::MAX_CONTACT_RESYNCS + 1);
+        Queue::fake();
+
+        ($this->merge)();
+
+        Queue::assertNothingPushed();
+    });
+
+    it('runs the queued segment syncs for real above the limit', function () {
+        $contacts = companyMergeMovedContacts($this->org, $this->loser, CompanyMerger::MAX_CONTACT_RESYNCS + 1);
+        $callers = companyMergeConditionSegment($this->org, 'Callers', [companyMergeCondition(SegmentConditionType::Activity, SegmentOperator::HasHadActivity)]);
+        expect(companyMergeMemberIds($callers))->toBe([]);
+
+        ($this->merge)();
+
+        expect(companyMergeMemberIds($callers))->toBe(collect($contacts)->map->getKey()->sort()->values()->all())
+            ->and($callers->fresh()->last_synced_at?->toDateTimeString())->toBe('2026-11-26 10:00:00');
     });
 
     it('runs the same number of queries whatever the number of moved rows', function () {

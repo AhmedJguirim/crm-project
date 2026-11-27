@@ -24,8 +24,9 @@ use Illuminate\Support\Facades\Gate;
  * Merges a company (the loser) into another company of the same organization (the survivor).
  *
  * The loser's activities and deals are repointed to the survivor with one update per kind (which skips their
- * observers; the merge queues the moved rows' contact resync itself); its contacts are added to the survivor's. Each field takes the value of the side the caller chose, or
- * else the survivor's, or the loser's when the survivor's is blank. The address the survivor does not keep is
+ * observers; the merge queues the segment resync of the moved rows itself, per contact, or per affected segment above
+ * `MAX_CONTACT_RESYNCS` contacts); its contacts are added to the survivor's. Each field takes the value of the side the
+ * caller chose, or else the survivor's, or the loser's when the survivor's is blank. The address the survivor does not keep is
  * soft-deleted. The loser is then soft-deleted with a link to the survivor and a snapshot, and can never be restored
  * (there is no unmerge). A company used in a segment condition can not be the loser.
  *
@@ -51,6 +52,12 @@ class CompanyMerger
         'contact_activities.company_id' => 'repoint',
         'deals.company_id' => 'repoint',
     ];
+
+    /**
+     * Above this many distinct contacts on the moved activities and deals, the merge queues one membership sync per
+     * affected segment instead of one resync per contact: each push costs about half a millisecond inside the request.
+     */
+    public const MAX_CONTACT_RESYNCS = 200;
 
     private const FIELDS = ['name', 'website', 'phone', 'industry', 'employees', 'annual_revenue', 'notes', 'owner_id', 'company_type_id', 'address_id'];
 
@@ -275,7 +282,7 @@ class CompanyMerger
     /**
      * Moves the loser's activities and deals to the survivor with one update per kind, which skips the Activity and
      * Deal observers: their organization check is already met by the locked survivor, and nothing else on those saves
-     * matters when only `company_id` changes. The segment resync of the moved rows' contacts is queued here, once.
+     * matters when only `company_id` changes. The caller queues the segment resync of the moved rows.
      *
      * @return array<string, array<int, int>> The ids moved, by kind, in ascending order.
      */
@@ -289,7 +296,7 @@ class CompanyMerger
         Activity::forOrganization($organizationId)->where('company_id', $loser->id)->update(['company_id' => $survivor->id]);
         Deal::forOrganization($organizationId)->where('company_id', $loser->id)->update(['company_id' => $survivor->id]);
 
-        ResyncContactSegments::dispatchForContacts($organizationId, [...$activities->pluck('contact_id')->all(), ...$deals->pluck('contact_id')->all()]);
+        $this->resyncMovedContacts($organizationId, [...$activities->pluck('contact_id')->all(), ...$deals->pluck('contact_id')->all()]);
 
         return [
             'activities' => $activities->pluck('id')->map(fn (mixed $id): int => (int) $id)->all(),
@@ -398,12 +405,44 @@ class CompanyMerger
      */
     private function syncCompanySegments(int $organizationId): void
     {
-        Segment::query()
-            ->withoutGlobalScope('organization')
-            ->where('organization_id', $organizationId)
-            ->where('is_published', true)
-            ->usingConditionType(SegmentConditionType::Company)
-            ->pluck('id')
+        $this->publishedSegmentIdsUsing($organizationId, SegmentConditionType::Company)
             ->each(fn (int $segmentId) => SyncSegmentMembership::dispatch($segmentId)->afterCommit());
+    }
+
+    /**
+     * Queues the segment resync of the contacts of the moved rows: one per distinct contact up to
+     * `MAX_CONTACT_RESYNCS`, else one membership sync per published segment with an activity or deal condition.
+     *
+     * @param  array<int, int|string|null>  $contactIds
+     */
+    private function resyncMovedContacts(int $organizationId, array $contactIds): void
+    {
+        $contactIds = array_values(array_unique(array_map('intval', array_filter($contactIds))));
+
+        if (count($contactIds) <= self::MAX_CONTACT_RESYNCS) {
+            ResyncContactSegments::dispatchForContacts($organizationId, $contactIds);
+
+            return;
+        }
+
+        $this->publishedSegmentIdsUsing($organizationId, SegmentConditionType::Activity, SegmentConditionType::Deal)
+            ->each(fn (int $segmentId) => SyncSegmentMembership::dispatch($segmentId)->afterCommit());
+    }
+
+    /**
+     * @return Collection<int, int>
+     */
+    private function publishedSegmentIdsUsing(int $organizationId, SegmentConditionType ...$types): Collection
+    {
+        return collect($types)
+            ->flatMap(fn (SegmentConditionType $type): Collection => Segment::query()
+                ->withoutGlobalScope('organization')
+                ->where('organization_id', $organizationId)
+                ->where('is_published', true)
+                ->usingConditionType($type)
+                ->pluck('id'))
+            ->map(fn (mixed $id): int => (int) $id)
+            ->unique()
+            ->values();
     }
 }

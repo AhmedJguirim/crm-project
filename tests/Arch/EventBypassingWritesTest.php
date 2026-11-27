@@ -22,7 +22,7 @@ function eventBypassingWritesAllowList(): array
             'withoutEvents' => 'On purpose: the import skips per-contact resyncs, and ProcessContactImportJob queues a full sync of every published segment when it finishes (H1).',
         ],
         'Services/Companies/CompanyMerger.php' => [
-            'model-query' => 'On purpose: a company merge moves every activity and deal of the loser with one update per kind (REF-52), then queues ResyncContactSegments::dispatchForContacts for the distinct contacts of the moved rows in the same code.',
+            'model-query' => 'On purpose: a company merge moves every activity and deal of the loser with one update per kind (REF-52), then queues the segment resync of the moved rows in the same code: one ResyncContactSegments per distinct contact, or one SyncSegmentMembership per published segment with an activity or deal condition above CompanyMerger::MAX_CONTACT_RESYNCS contacts (REF-54).',
         ],
     ];
 }
