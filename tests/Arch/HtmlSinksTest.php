@@ -28,6 +28,9 @@ function htmlSinkAllowList(): array
         'resources/views/vendor/filament-panels/components/layout/base.blade.php' => [
             'raw-echo' => 'the three font family names from the panel config (->font(\'Inter\')), no user input; exact vendor copy plus the SEC-70 CSP nonce (FilamentLayoutNonceOverrideTest)',
         ],
+        'resources/views/vendor/flowforge/index.blade.php' => [
+            'js-attribute-echo' => 'the asset URL comes from FilamentAsset; titleField and columnField are attribute names set in code (DealPipeline: title, pipeline_stage_id); the columns go through @js and carry only stage headers (REF-55); exact vendor copy plus the headers-only state (DealPipelineBoardStateTest)',
+        ],
         'resources/views/vendor/flowforge/livewire/card.blade.php' => [
             'js-attribute-echo' => '$cardAction is an action name from code; x-sortable-item gets the integer deal id; the wire:click record id goes through @js; vendor copy kept close to upstream',
         ],
