@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Filament\Http\Responses\LogoutResponse;
+use App\Filament\Support\FileUploadState;
 use App\Filament\Support\SingleValueFieldState;
 use App\Filament\Support\StateCasts\ScalarDateTimeStateCast;
 use App\Http\Middleware\StartSession;
@@ -132,6 +133,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureLivewireCallGuard();
         $this->configureLivewireChecksumLog();
         $this->configureSingleValueFormFields();
+        $this->configureFileUploads();
         $this->configureSecurityLog();
         $this->configureLoginLimits();
         $this->configureUploadRateLimiting();
@@ -306,6 +308,14 @@ class AppServiceProvider extends ServiceProvider
     protected function configureSingleValueFormFields(): void
     {
         SingleValueFieldState::register();
+    }
+
+    /**
+     * Every file upload refuses a forged path to a file already on the disk and logs it (SEC-76).
+     */
+    protected function configureFileUploads(): void
+    {
+        FileUploadState::register();
     }
 
     /**

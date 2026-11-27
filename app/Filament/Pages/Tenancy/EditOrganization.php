@@ -50,7 +50,6 @@ class EditOrganization extends EditTenantProfile
                     ->imageEditor()
                     ->directory('organization-logos')
                     ->maxSize(2048)
-                    ->preventFilePathTampering()
                     ->helperText('PNG, JPEG, GIF or WebP logos are printed on your invoices.')
                     ->nullable(),
 

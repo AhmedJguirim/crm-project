@@ -99,7 +99,6 @@ class RegisterOrganization extends RegisterTenant
                     ->imageEditor()
                     ->directory('organization-logos')
                     ->maxSize(2048)
-                    ->preventFilePathTampering()
                     ->nullable(),
             ]);
     }
