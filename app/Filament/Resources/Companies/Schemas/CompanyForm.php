@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Companies\Schemas;
 
 use App\Enums\CompanyIndustry;
+use App\Filament\Actions\MergeCompaniesAction;
 use App\Filament\Resources\CompanyTypes\Schemas\CompanyTypeForm;
 use App\Filament\Support\AbilityCheck;
 use App\Filament\Support\CustomFields\CustomFieldValuesSection;
@@ -42,7 +43,8 @@ class CompanyForm
                             ->hint(fn (Get $get, ?Company $record): ?string => static::sameNameHint($get('name'), $record))
                             ->hintColor('warning')
                             ->hintIcon(fn (Get $get, ?Company $record): ?Heroicon => filled(static::sameNameHint($get('name'), $record)) ? Heroicon::ExclamationTriangle : null)
-                            ->hintIconTooltip('Another company in this organization has the same name. This is only a warning: you can still save.'),
+                            ->hintIconTooltip('Another company in this organization has the same name. This is only a warning: you can still save.')
+                            ->hintAction(MergeCompaniesAction::forDuplicates('name')),
 
                         RecordKeyField::select('company_type_id')
                             ->label('Type')
@@ -83,7 +85,8 @@ class CompanyForm
                             ->hint(fn (Get $get, ?Company $record): ?string => static::sharedDomainHint($get('website'), $record))
                             ->hintColor('warning')
                             ->hintIcon(fn (Get $get, ?Company $record): ?Heroicon => filled(static::sharedDomainHint($get('website'), $record)) ? Heroicon::ExclamationTriangle : null)
-                            ->hintIconTooltip('Another company in this organization already uses this website\'s domain. This is only a warning: you can still save.'),
+                            ->hintIconTooltip('Another company in this organization already uses this website\'s domain. This is only a warning: you can still save.')
+                            ->hintAction(MergeCompaniesAction::forDuplicates('website')),
 
                         TextInput::make('phone')
                             ->tel()
@@ -142,16 +145,11 @@ class CompanyForm
      */
     protected static function sharedDomainHint(mixed $website, ?Company $record): ?string
     {
-        $domain = Company::domainFrom(is_string($website) ? $website : null);
+        $others = PossibleDuplicateCompanies::withSameDomain($website, $record)?->orderBy('name');
 
-        if ($domain === null) {
+        if ($others === null) {
             return null;
         }
-
-        $others = Company::query()
-            ->where('domain', $domain)
-            ->when($record?->exists, fn ($query) => $query->whereKeyNot($record->getKey()))
-            ->orderBy('name');
 
         $count = (clone $others)->count();
 

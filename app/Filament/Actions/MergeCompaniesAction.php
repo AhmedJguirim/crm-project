@@ -6,6 +6,7 @@ use App\Enums\MergeSide;
 use App\Exceptions\CompanyMergeRefused;
 use App\Exceptions\DuplicateCustomFieldValueException;
 use App\Filament\Resources\Companies\CompanyResource;
+use App\Filament\Resources\Companies\Pages\EditCompany;
 use App\Filament\Resources\Companies\Pages\ListCompanies;
 use App\Filament\Resources\Segments\SegmentResource;
 use App\Models\Activity;
@@ -14,19 +15,25 @@ use App\Models\CompanyCustomField;
 use App\Models\Deal;
 use App\Models\Segment;
 use App\Services\Companies\CompanyMerger;
+use App\Services\Companies\PossibleDuplicateCompanies;
 use App\Support\NotificationText;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\Select;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 
@@ -40,6 +47,10 @@ use Illuminate\Support\Str;
  * The merge runs inside the request, and its cost grows with the activities and deals it moves, so a loser with more
  * than `config('companies.merge_max_moved_rows')` of them (measured with `bench:company-merge`) is refused with a
  * message that suggests keeping that company instead. The service itself is not bounded.
+ *
+ * `forDuplicates()` is the same merge from the edit page of a company: the "Merge" link next to the duplicate hint of the
+ * name and website fields. The other company is picked in the modal among the companies the hint lists, and every id the
+ * browser sends is checked again on the server against that same query.
  *
  * `mergedIntoLink()` is the header button of a merged company's edit page that opens the company it was merged into.
  */
@@ -57,6 +68,8 @@ class MergeCompaniesAction
         'company_type_id' => 'Type',
         'address_id' => 'Address',
     ];
+
+    private const PAIR_RELATIONS = ['companyTypeWithTrashed', 'address', 'owner.organizations'];
 
     private const NOT_EXACTLY_TWO = 'Select exactly two companies to merge.';
 
@@ -112,57 +125,106 @@ class MergeCompaniesAction
                     return;
                 }
 
-                $survivor = $pair->firstWhere('id', (int) ($data['survivor'] ?? 0));
-                $loser = $pair->firstWhere('id', '!=', $survivor?->id);
+                self::runMerge($pair, $data, $action);
+            })
+            ->deselectRecordsAfterCompletion();
+    }
 
-                if ($survivor === null || $loser === null) {
+    /**
+     * The "Merge" link next to the duplicate hint of the `name` or `website` field of the company edit form.
+     *
+     * @param  'name'|'website'  $field
+     */
+    public static function forDuplicates(string $field): Action
+    {
+        return Action::make('mergeDuplicate')
+            ->authorize('merge')
+            ->label('Merge')
+            ->link()
+            ->icon(Heroicon::OutlinedArrowsPointingIn)
+            ->color('danger')
+            ->modalHeading('Merge 2 companies')
+            ->modalDescription('Pick the company to keep. The other one is deleted and can never be restored: its activities and deals move to the company you keep, and its contacts are added to it. Unsaved changes on this form are lost: the merge uses the saved values of both companies. This can\'t be undone.')
+            ->modalSubmitActionLabel('Merge')
+            ->visible(function (?Company $record, Get $schemaGet, mixed $livewire) use ($field): bool {
+                if (! $livewire instanceof EditCompany || $record === null || ! $record->exists || $record->isMerged() || $record->trashed()) {
+                    return false;
+                }
+
+                return self::duplicateCandidates($field, $schemaGet, $record)?->exists() === true;
+            })
+            ->mountUsing(function (Action $action, ?Schema $schema, ?Company $record, Get $schemaGet) use ($field): void {
+                $other = $record === null ? null : self::candidateOptions(self::duplicateCandidates($field, $schemaGet, $record))->first();
+
+                if ($record === null || $other === null) {
                     self::refuse(self::STALE, $action);
 
                     return;
                 }
 
-                if (self::refuseWhenTooLarge($survivor, $loser, $action)) {
-                    return;
-                }
+                $pair = self::pairOf($record, $other);
+                $defaults = self::form($pair)['defaults'][$pair[0]->id];
 
-                $choices = collect(Arr::dot($data['values'] ?? []))
-                    ->map(fn (mixed $id): MergeSide => (int) $id === $survivor->id ? MergeSide::Survivor : MergeSide::Loser)
-                    ->all();
-
-                $loserName = $loser->name;
-
-                try {
-                    $merged = app(CompanyMerger::class)->merge($survivor, $loser, $choices, Auth::user());
-                } catch (CompanyMergeRefused $e) {
-                    if ($e->segmentIds === []) {
-                        self::refuse($e->getMessage(), $action);
-
-                        return;
-                    }
-
-                    self::refuseUsedInSegments($e, $action);
-
-                    return;
-                } catch (DuplicateCustomFieldValueException $e) {
-                    Notification::make()
-                        ->title('Not merged')
-                        ->body(NotificationText::plain("Another company already has this {$e->fieldName}. Keep the other value for {$e->fieldName}, or change that company first."))
-                        ->danger()
-                        ->send();
-
-                    $action->deselectRecordsAfterCompletion(false);
-                    $action->halt();
-
-                    return;
-                }
-
-                Notification::make()
-                    ->title('Companies merged')
-                    ->body(NotificationText::plain("{$loserName} was merged into {$merged->name}."))
-                    ->success()
-                    ->send();
+                $schema?->fill([...$defaults, 'with' => $other->id, 'values' => Arr::undot($defaults['values'])]);
             })
-            ->deselectRecordsAfterCompletion();
+            ->schema(function (?Company $record, Get $schemaGet) use ($field): array {
+                if ($record === null) {
+                    return [];
+                }
+
+                $query = self::duplicateCandidates($field, $schemaGet, $record);
+
+                return [
+                    Select::make('with')
+                        ->label('Merge with')
+                        ->options(fn (): array => self::candidateOptions($query)->mapWithKeys(fn (Company $company): array => [$company->id => self::candidateLabel($company)])->all())
+                        ->required()
+                        ->live()
+                        ->afterStateUpdated(function (Set $set, mixed $state) use ($query, $record): void {
+                            $other = self::candidateById($query, $state);
+
+                            if ($other === null) {
+                                return;
+                            }
+
+                            $pair = self::pairOf($record, $other);
+                            $defaults = self::form($pair)['defaults'][$pair[0]->id];
+
+                            $set('survivor', $defaults['survivor']);
+                            $set('values', Arr::undot($defaults['values']));
+                        }),
+                    Group::make()->schema(function (Get $get) use ($query, $record): array {
+                        $other = self::candidateById($query, $get('with'));
+
+                        return $other === null ? [] : self::fields(self::pairOf($record, $other));
+                    }),
+                ];
+            })
+            ->action(function (Action $action, ?Company $record, Get $schemaGet, mixed $livewire, array $data) use ($field): void {
+                $live = $record === null ? null : Company::query()->with(self::PAIR_RELATIONS)->whereKey($record->id)->first();
+
+                if ($live === null || $live->isMerged()) {
+                    self::refuse(self::STALE, $action);
+
+                    return;
+                }
+
+                $other = self::candidateById(self::duplicateCandidates($field, $schemaGet, $live), $data['with'] ?? null);
+
+                if ($other === null || ! Gate::allows('merge', $other)) {
+                    self::refuse(self::STALE, $action);
+
+                    return;
+                }
+
+                $merged = self::runMerge(self::pairOf($live, $other), $data, $action);
+
+                if ($merged === null) {
+                    return;
+                }
+
+                $livewire->redirect(CompanyResource::getUrl('edit', ['record' => $merged]));
+            });
     }
 
     public static function mergedIntoLink(): Action
@@ -176,9 +238,134 @@ class MergeCompaniesAction
     }
 
     /**
+     * Merges the pair as the form says: the survivor is the company picked in `survivor`, every other field takes the
+     * side picked in `values`. A refusal is a plain notification and the result is null; a segment, size or custom-field
+     * refusal keeps the modal open when the other company can be kept instead.
+     *
+     * @param  Collection<int, Company>  $pair
+     * @param  array<string, mixed>  $data
+     */
+    private static function runMerge(Collection $pair, array $data, Action $action): ?Company
+    {
+        $survivor = $pair->firstWhere('id', (int) ($data['survivor'] ?? 0));
+        $loser = $pair->firstWhere('id', '!=', $survivor?->id);
+
+        if ($survivor === null || $loser === null) {
+            self::refuse(self::STALE, $action);
+
+            return null;
+        }
+
+        if (self::refuseWhenTooLarge($survivor, $loser, $action)) {
+            return null;
+        }
+
+        $choices = collect(Arr::dot($data['values'] ?? []))
+            ->map(fn (mixed $id): MergeSide => (int) $id === $survivor->id ? MergeSide::Survivor : MergeSide::Loser)
+            ->all();
+
+        $loserName = $loser->name;
+
+        try {
+            $merged = app(CompanyMerger::class)->merge($survivor, $loser, $choices, Auth::user());
+        } catch (CompanyMergeRefused $e) {
+            if ($e->segmentIds === []) {
+                self::refuse($e->getMessage(), $action);
+
+                return null;
+            }
+
+            self::refuseUsedInSegments($e, $action);
+
+            return null;
+        } catch (DuplicateCustomFieldValueException $e) {
+            Notification::make()
+                ->title('Not merged')
+                ->body(NotificationText::plain("Another company already has this {$e->fieldName}. Keep the other value for {$e->fieldName}, or change that company first."))
+                ->danger()
+                ->send();
+
+            if ($action instanceof BulkAction) {
+                $action->deselectRecordsAfterCompletion(false);
+            }
+
+            $action->halt();
+
+            return null;
+        }
+
+        Notification::make()
+            ->title('Companies merged')
+            ->body(NotificationText::plain("{$loserName} was merged into {$merged->name}."))
+            ->success()
+            ->send();
+
+        return $merged;
+    }
+
+    /**
+     * The companies the duplicate hint of the field lists, or null when it shows nothing: the same builders as the hint.
+     *
+     * @param  'name'|'website'  $field
+     * @return Builder<Company>|null
+     */
+    private static function duplicateCandidates(string $field, Get $schemaGet, Company $record): ?Builder
+    {
+        return match ($field) {
+            'name' => PossibleDuplicateCompanies::withSameName($schemaGet('name'), $record),
+            'website' => PossibleDuplicateCompanies::withSameDomain($schemaGet('website'), $record),
+            default => null,
+        };
+    }
+
+    /**
+     * The first ten candidates, by name then id.
+     *
+     * @param  Builder<Company>|null  $query
+     * @return Collection<int, Company>
+     */
+    private static function candidateOptions(?Builder $query): Collection
+    {
+        if ($query === null) {
+            return new Collection;
+        }
+
+        return (clone $query)->with(self::PAIR_RELATIONS)->orderBy('name')->orderBy('id')->limit(10)->get();
+    }
+
+    /**
+     * The candidate with this id, or null when the id is not text or a number or is not a candidate.
+     *
+     * @param  Builder<Company>|null  $query
+     */
+    private static function candidateById(?Builder $query, mixed $id): ?Company
+    {
+        if ($query === null || (! is_int($id) && ! (is_string($id) && ctype_digit($id) && strlen($id) <= 18))) {
+            return null;
+        }
+
+        return (clone $query)->with(self::PAIR_RELATIONS)->whereKey((int) $id)->first();
+    }
+
+    /**
+     * @return Collection<int, Company> Oldest first.
+     */
+    private static function pairOf(Company $record, Company $other): Collection
+    {
+        return (new Collection([$record, $other]))
+            ->sortBy(fn (Company $company): array => [$company->created_at?->getTimestamp(), $company->id])
+            ->values();
+    }
+
+    private static function candidateLabel(Company $company): string
+    {
+        return $company->name.(filled($company->domain) ? ' ('.$company->domain.')' : '');
+    }
+
+    /**
      * Sends a "Not merged" notification and closes the modal.
      */
-    private static function refuse(string $message, BulkAction $action): void
+    private static function refuse(string $message, Action $action): void
     {
         Notification::make()
             ->title('Not merged')
@@ -193,7 +380,7 @@ class MergeCompaniesAction
      * Refuses a loser used in segment conditions: the message names every segment and the notification links to the
      * first three, and the modal stays open so the other company can be kept instead.
      */
-    private static function refuseUsedInSegments(CompanyMergeRefused $e, BulkAction $action): void
+    private static function refuseUsedInSegments(CompanyMergeRefused $e, Action $action): void
     {
         $actions = Segment::query()->whereKey($e->segmentIds)->orderBy('name')->limit(3)->get(['id', 'name'])
             ->map(fn (Segment $segment): Action => Action::make('editSegment'.$segment->id)
@@ -209,7 +396,10 @@ class MergeCompaniesAction
             ->actions($actions)
             ->send();
 
-        $action->deselectRecordsAfterCompletion(false);
+        if ($action instanceof BulkAction) {
+            $action->deselectRecordsAfterCompletion(false);
+        }
+
         $action->halt();
     }
 
@@ -217,7 +407,7 @@ class MergeCompaniesAction
      * Whether the loser has more activities and deals than a merge may move at once, after sending the notification:
      * the modal stays open when the other company can be kept instead, and closes when both are too large.
      */
-    private static function refuseWhenTooLarge(Company $survivor, Company $loser, BulkAction $action): bool
+    private static function refuseWhenTooLarge(Company $survivor, Company $loser, Action $action): bool
     {
         $max = (int) config('companies.merge_max_moved_rows');
         $moved = self::movedRows($loser);
@@ -238,7 +428,10 @@ class MergeCompaniesAction
             ->danger()
             ->send();
 
-        $action->deselectRecordsAfterCompletion(false);
+        if ($action instanceof BulkAction) {
+            $action->deselectRecordsAfterCompletion(false);
+        }
+
         $action->halt();
 
         return true;
