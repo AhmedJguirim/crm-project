@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 
 /**
  * See TenantModelPolicy for what each role can do. Importing, exporting and merging contacts is for admins and the owner.
- * A merged contact can never be restored: the merge is the audit trail and there is no unmerge.
+ * A merged contact can never be edited or restored: the merge is the audit trail, there is no unmerge, and its page is read-only (FEAT-156).
  */
 class ContactPolicy extends TenantModelPolicy
 {
@@ -31,6 +31,15 @@ class ContactPolicy extends TenantModelPolicy
     public function merge(User $user, Model $record): bool
     {
         return $this->can($user, 'merge', $record);
+    }
+
+    public function update(User $user, Model $record): bool
+    {
+        if ($record->getAttribute('merged_into_id') !== null) {
+            return false;
+        }
+
+        return parent::update($user, $record);
     }
 
     public function restore(User $user, Model $record): bool

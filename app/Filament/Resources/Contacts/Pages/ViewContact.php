@@ -16,6 +16,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Pages\Concerns\InteractsWithRecord;
 use Filament\Resources\Pages\Page;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Contracts\Support\Htmlable;
 
 /**
  * @method Contact getRecord()
@@ -31,6 +32,21 @@ class ViewContact extends Page
     public function mount(int|string $record): void
     {
         $this->record = $this->resolveRecord($record);
+    }
+
+    public function getSubheading(): string|Htmlable|null
+    {
+        $contact = $this->getRecord();
+
+        if (! $contact->isMerged()) {
+            return parent::getSubheading();
+        }
+
+        $survivorName = $contact->mergedInto?->name;
+
+        return $survivorName === null
+            ? 'This record was merged and is read-only.'
+            : "Merged into {$survivorName}. This record is read-only.";
     }
 
     public function getFooterWidgetsColumns(): int|array
@@ -52,7 +68,8 @@ class ViewContact extends Page
             MergeContactsAction::mergedIntoLink()
                 ->record($this->getRecord()),
 
-            QuickTaskAction::makeForContact($this->getRecord()),
+            QuickTaskAction::makeForContact($this->getRecord())
+                ->visible(! $this->getRecord()->isMerged()),
 
             LogActivityAction::forContact(),
             Action::make('customFields')

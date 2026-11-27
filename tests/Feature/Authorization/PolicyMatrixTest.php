@@ -235,6 +235,26 @@ describe('policies', function () {
         'owner' => [OrganizationRole::Owner, true],
     ]);
 
+    it('refuses to update a merged company or contact to every role, and still updates a plain trashed one by the matrix', function (OrganizationRole $role, bool $allowed) {
+        $user = ($this->userWith)($role);
+        $companySurvivor = authorizationRecord(Company::class, $this->acme);
+        $contactSurvivor = authorizationRecord(Contact::class, $this->acme);
+        $mergedCompany = Company::factory()->mergedInto($companySurvivor)->create();
+        $mergedContact = Contact::factory()->mergedInto($contactSurvivor)->create();
+        $trashedCompany = Company::factory()->create(['organization_id' => $this->acme->id, 'deleted_at' => now()]);
+        $trashedContact = Contact::factory()->create(['organization_id' => $this->acme->id, 'deleted_at' => now()]);
+
+        expect(Gate::forUser($user)->allows('update', $mergedCompany))->toBeFalse()
+            ->and(Gate::forUser($user)->allows('update', $mergedContact))->toBeFalse()
+            ->and(Gate::forUser($user)->allows('update', $trashedCompany))->toBe($allowed)
+            ->and(Gate::forUser($user)->allows('update', $trashedContact))->toBe($allowed);
+    })->with([
+        'viewer' => [OrganizationRole::Viewer, false],
+        'member' => [OrganizationRole::Member, true],
+        'admin' => [OrganizationRole::Admin, true],
+        'owner' => [OrganizationRole::Owner, true],
+    ]);
+
     it('lets only admins, the owner and the creator change the status of an invoice', function () {
         $carl = ($this->userWith)(OrganizationRole::Member);
         $mia = ($this->userWith)(OrganizationRole::Member);

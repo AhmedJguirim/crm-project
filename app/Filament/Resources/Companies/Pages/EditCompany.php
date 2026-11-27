@@ -6,6 +6,7 @@ use App\Filament\Actions\LogActivityAction;
 use App\Filament\Actions\MergeCompaniesAction;
 use App\Filament\Resources\Companies\CompanyResource;
 use App\Filament\Resources\Companies\Widgets\CompanyActivityFeed;
+use App\Filament\Support\Concerns\KeepsMergedRecordsReadOnly;
 use App\Filament\Support\CustomFields\HandlesDuplicateCustomFieldValues;
 use App\Filament\Support\SegmentUsageGuard;
 use Filament\Actions\DeleteAction;
@@ -17,6 +18,7 @@ use Illuminate\Database\Eloquent\Model;
 class EditCompany extends EditRecord
 {
     use HandlesDuplicateCustomFieldValues;
+    use KeepsMergedRecordsReadOnly;
 
     protected static string $resource = CompanyResource::class;
 

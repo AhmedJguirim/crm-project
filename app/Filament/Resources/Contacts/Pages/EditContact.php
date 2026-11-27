@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Contacts\Pages;
 
 use App\Filament\Actions\MergeContactsAction;
 use App\Filament\Resources\Contacts\ContactResource;
+use App\Filament\Support\Concerns\KeepsMergedRecordsReadOnly;
 use App\Filament\Support\CustomFields\HandlesDuplicateCustomFieldValues;
 use App\Jobs\ResyncContactSegments;
 use App\Models\Contact;
@@ -19,6 +20,7 @@ use Illuminate\Database\Eloquent\Model;
 class EditContact extends EditRecord
 {
     use HandlesDuplicateCustomFieldValues;
+    use KeepsMergedRecordsReadOnly;
 
     protected static string $resource = ContactResource::class;
 

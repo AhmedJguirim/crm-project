@@ -6,6 +6,7 @@ use App\Enums\CompanyIndustry;
 use App\Filament\Actions\AssignOwnerBulkAction;
 use App\Filament\Actions\ExportCompaniesAction;
 use App\Filament\Actions\MergeCompaniesAction;
+use App\Filament\Resources\Companies\CompanyResource;
 use App\Filament\Support\Filters\OptionSelectFilter;
 use App\Filament\Support\Filters\RecordKeySelectFilter;
 use App\Filament\Support\NullsLastSort;
@@ -103,6 +104,9 @@ class CompaniesTable
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->defaultSort('name')
+            ->recordUrl(fn (Company $record): ?string => CompanyResource::canEdit($record) || ($record->isMerged() && CompanyResource::canView($record))
+                ? CompanyResource::getUrl('edit', ['record' => $record])
+                : null)
             ->filters([
                 RecordKeySelectFilter::make('company_type_id')
                     ->label('Type')

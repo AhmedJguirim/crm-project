@@ -131,6 +131,7 @@ final class LogActivityAction
     private static function forContactRecord(string $name, bool $compact): Action
     {
         return self::base($name)
+            ->visible(fn (?Contact $record): bool => $record !== null && ! $record->isMerged())
             ->modalHeading(fn (?Contact $record): string => $record === null ? 'Log Activity' : "Log Activity — {$record->name}")
             ->fillForm(fn (): array => ['occurred_at' => now(), 'type' => self::rememberedType()])
             ->schema(fn (?Contact $record): array => $record === null ? [] : self::fields(
