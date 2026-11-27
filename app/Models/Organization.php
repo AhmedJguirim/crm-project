@@ -83,6 +83,28 @@ class Organization extends Model
         return ($this->currency ?? Currency::Usd)->value;
     }
 
+    /**
+     * The name printed as the seller on invoices: the legal name when set, else the organization name.
+     */
+    public function sellerName(): string
+    {
+        return filled($this->legal_name) ? $this->legal_name : $this->name;
+    }
+
+    /**
+     * The filled lines of the seller address, in print order: street, "zip city", country.
+     *
+     * @return list<string>
+     */
+    public function sellerAddressLines(): array
+    {
+        return array_values(array_filter([
+            filled($this->address_line) ? $this->address_line : null,
+            trim(($this->zip ?? '').' '.($this->city ?? '')),
+            filled($this->country) ? $this->country : null,
+        ], fn (?string $line): bool => filled($line)));
+    }
+
     /** The current time in the organization's timezone. */
     public function localNow(): CarbonImmutable
     {

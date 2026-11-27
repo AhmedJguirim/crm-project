@@ -1,11 +1,14 @@
 <?php
 
+use App\Enums\Currency;
 use App\Enums\OrganizationRole;
 use App\Filament\Pages\Tenancy\EditOrganization;
+use App\Filament\Pages\Tenancy\RegisterOrganization;
 use App\Filament\Support\SingleValueFieldState;
 use App\Models\Organization;
 use App\Models\User;
 use Filament\Facades\Filament;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 /*
@@ -86,4 +89,56 @@ test('forged undeclared keys are ignored', function () {
     expect($acme->city)->toBe('Paris')
         ->and($acme->created_by)->toBe($this->olga->id)
         ->and($acme->personal_team)->toBeFalse();
+});
+
+test('an owner forging the logo path to another file is refused', function () {
+    Storage::fake('local');
+    $other = 'exports/contacts-o2-u5-'.str_repeat('a', 40).'.xlsx';
+    Storage::disk('local')->put('organization-logos/globex.png', 'png');
+    Storage::disk('local')->put($other, 'xlsx');
+
+    billingAbuseAs($this->olga);
+
+    $page = Livewire::test(EditOrganization::class)
+        ->set('data.logo_path', ['forged' => 'organization-logos/globex.png'])
+        ->call('save');
+
+    expect($page->errors()->get('data.logo_path'))->toContain('The logo field contains a file path that is not permitted.');
+    expect($this->acme->fresh()->logo_path)->toBeNull();
+    Storage::disk('local')->assertExists('organization-logos/globex.png');
+    Storage::disk('local')->assertExists($other);
+});
+
+test('saving with the logo already saved keeps it', function () {
+    Storage::fake('local');
+    Storage::disk('local')->put('organization-logos/acme.png', 'png');
+    $this->acme->forceFill(['logo_path' => 'organization-logos/acme.png'])->save();
+
+    billingAbuseAs($this->olga);
+
+    Livewire::test(EditOrganization::class)
+        ->fillForm(['city' => 'Paris'])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $acme = $this->acme->fresh();
+
+    expect($acme->logo_path)->toBe('organization-logos/acme.png')
+        ->and($acme->city)->toBe('Paris');
+});
+
+test('a forged logo path at registration is refused and no organization is created', function () {
+    Storage::fake('local');
+    Storage::disk('local')->put('organization-logos/globex.png', 'png');
+
+    billingAbuseAs($this->olga);
+
+    $page = Livewire::test(RegisterOrganization::class)
+        ->fillForm(['name' => 'Hijack Co', 'timezone' => 'UTC', 'currency' => Currency::Eur->value])
+        ->set('data.logo_path', ['forged' => 'organization-logos/globex.png'])
+        ->call('register');
+
+    expect($page->errors()->get('data.logo_path'))->toContain('The logo field contains a file path that is not permitted.');
+    expect(Organization::where('name', 'Hijack Co')->exists())->toBeFalse();
+    Storage::disk('local')->assertExists('organization-logos/globex.png');
 });

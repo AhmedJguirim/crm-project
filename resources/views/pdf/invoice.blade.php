@@ -190,6 +190,21 @@
             white-space: pre-line;
         }
 
+        .org-logo {
+            max-height: 60px;
+            max-width: 220px;
+            margin-bottom: 8px;
+        }
+
+        .seller-details {
+            font-size: 12px;
+            color: #374151;
+        }
+
+        .bank-section {
+            margin-top: 16px;
+        }
+
         /* Footer */
         .footer {
             margin-top: 48px;
@@ -199,6 +214,12 @@
             font-size: 11px;
             color: #9ca3af;
         }
+
+        .footer-text {
+            white-space: pre-line;
+            margin-bottom: 6px;
+            color: #6b7280;
+        }
     </style>
 </head>
 <body>
@@ -206,7 +227,23 @@
         {{-- Header --}}
         <div class="header">
             <div class="header-left">
-                <div class="org-name">{{ $organization->name }}</div>
+                @if (filled($logoDataUri ?? null))
+                    <div><img class="org-logo" src="{{ $logoDataUri }}" alt=""></div>
+                @endif
+                <div class="org-name">{{ $organization->sellerName() }}</div>
+                @php
+                    $sellerAddressLines = $organization->sellerAddressLines();
+                @endphp
+                @if ($sellerAddressLines !== [] || filled($organization->tax_id))
+                    <div class="seller-details">
+                        @foreach ($sellerAddressLines as $sellerAddressLine)
+                            {{ $sellerAddressLine }}<br>
+                        @endforeach
+                        @if (filled($organization->tax_id))
+                            Tax ID: {{ $organization->tax_id }}
+                        @endif
+                    </div>
+                @endif
             </div>
             <div class="header-right">
                 <div class="invoice-title">INVOICE</div>
@@ -302,8 +339,19 @@
             </div>
         @endif
 
+        {{-- Bank details --}}
+        @if (filled($organization->bank_details))
+            <div class="notes-section bank-section">
+                <div class="info-label">Bank Details</div>
+                <div class="notes-text">{{ $organization->bank_details }}</div>
+            </div>
+        @endif
+
         {{-- Footer --}}
         <div class="footer">
+            @if (filled($organization->invoice_footer))
+                <div class="footer-text">{{ $organization->invoice_footer }}</div>
+            @endif
             {{ $organization->name }} &middot; {{ $invoice->invoice_number }}
         </div>
     </div>

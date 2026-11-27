@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Invoice;
+use App\Support\OrganizationLogo;
 use App\Support\Tenancy\TenantContext;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Response;
@@ -24,6 +25,7 @@ class InvoicePdfController
             $pdf = Pdf::loadView('pdf.invoice', [
                 'invoice' => $invoice,
                 'organization' => $invoice->organization,
+                'logoDataUri' => OrganizationLogo::dataUri($invoice->organization),
             ])->setPaper('a4');
 
             return $pdf->download($this->downloadName($invoice));
