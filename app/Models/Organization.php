@@ -39,6 +39,14 @@ class Organization extends Model
         'created_by',
         'timezone',
         'currency',
+        'legal_name',
+        'address_line',
+        'zip',
+        'city',
+        'country',
+        'tax_id',
+        'bank_details',
+        'invoice_footer',
     ];
 
     protected function casts(): array

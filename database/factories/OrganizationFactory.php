@@ -45,4 +45,18 @@ class OrganizationFactory extends Factory
             'personal_team' => true,
         ]);
     }
+
+    public function withBillingDetails(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'legal_name' => 'Acme Studio SARL',
+            'address_line' => '12 rue de la Paix',
+            'zip' => '75002',
+            'city' => 'Paris',
+            'country' => 'France',
+            'tax_id' => 'FR40303265045',
+            'bank_details' => "IBAN FR76 3000 6000 0112 3456 7890 189\nBIC AGRIFRPP",
+            'invoice_footer' => 'Late payment: 40 EUR fixed fee and 3x the legal interest rate.',
+        ]);
+    }
 }
