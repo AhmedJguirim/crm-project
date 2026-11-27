@@ -347,3 +347,36 @@ it('queries again once the memo is forgotten, and no longer matches a stale webs
         ->and($queries[0]['query'])->toContain('"domain" = ?')
         ->and($this->matcher->match('Acme', 'acme.io')->company->is($acme))->toBeTrue();
 });
+
+it('reports a merged company with its survivor', function (?string $name, ?string $website) {
+    $globex = ($this->makeCompany)('Globex', 'globex.test');
+    Company::factory()->mergedInto($globex)->create(['name' => 'Globex Old', 'website' => 'globex-old.test']);
+
+    $match = $this->matcher->match($name, $website);
+
+    expect($match->isFailed())->toBeTrue()
+        ->and($match->reason)->toBe("The company Globex Old was merged into Globex (id {$globex->id}). Use that company instead.");
+})->with([
+    'domain only' => [null, 'globex-old.test'],
+    'domain and another name' => ['Other', 'globex-old.test'],
+    'name only' => ['globex old', null],
+]);
+
+it('still prefers a live company over a merged one', function () {
+    $globex = ($this->makeCompany)('Globex', 'globex.test');
+    Company::factory()->mergedInto($globex)->create(['name' => 'Globex Old', 'website' => null]);
+    $live = ($this->makeCompany)('Globex Old');
+
+    $match = $this->matcher->match('Globex Old', null);
+
+    expect($match->isFound())->toBeTrue()
+        ->and($match->company->is($live))->toBeTrue();
+});
+
+it('keeps the trash message for a plain trashed company next to a merged one', function () {
+    $globex = ($this->makeCompany)('Globex', 'globex.test');
+    Company::factory()->mergedInto($globex)->create(['name' => 'Globex Old', 'website' => 'globex-old.test']);
+    ($this->makeCompany)('Old Co', 'old.test', trashed: true);
+
+    expect($this->matcher->match(null, 'old.test')->reason)->toBe('The company Old Co is in the trash. Restore it first.');
+});

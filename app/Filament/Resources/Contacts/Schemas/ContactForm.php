@@ -16,6 +16,7 @@ use App\Models\Contact;
 use App\Models\CustomField;
 use App\Services\Contacts\PossibleDuplicateContacts;
 use App\Services\Owners\OwnerOptions;
+use App\Support\MergedRecordText;
 use App\Support\Tenancy\CurrentOrganization;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -50,7 +51,8 @@ class ContactForm
                     ->mutateStateForValidationUsing(fn (mixed $state): mixed => is_string($state) ? mb_strtolower(trim($state)) : $state)
                     ->unique(Contact::class, 'email', ignoreRecord: true, modifyRuleUsing: function ($rule) {
                         return $rule->where('organization_id', CurrentOrganization::get()->id);
-                    }),
+                    })
+                    ->validationMessages(['unique' => fn (mixed $state): ?string => static::mergedEmailMessage($state)]),
 
                 Select::make('status')
                     ->options(ContactStatus::class)
@@ -130,6 +132,32 @@ class ContactForm
                     Contact::class,
                 ),
             ]);
+    }
+
+    /**
+     * The "unique" error of the email field when the address belongs to a contact merged into another one, or null
+     * (Laravel's default message) otherwise. A zero-width space after a colon followed by a letter keeps the validator
+     * from reading a survivor name such as "Acme :attribute" as one of its placeholders.
+     */
+    private static function mergedEmailMessage(mixed $state): ?string
+    {
+        if (! is_string($state) || blank($state)) {
+            return null;
+        }
+
+        $merged = Contact::onlyTrashed()
+            ->forOrganization(CurrentOrganization::get()->id)
+            ->whereNotNull('merged_into_id')
+            ->where('email', mb_strtolower(trim($state)))
+            ->first();
+
+        if ($merged === null) {
+            return null;
+        }
+
+        $survivor = preg_replace('/:(?=[A-Za-z])/', ":\u{200B}", MergedRecordText::survivor($merged, withId: false));
+
+        return "This email belongs to a contact merged into {$survivor}. Use that contact instead.";
     }
 
     protected static function samePhoneHint(Get $get, ?Contact $record): ?string

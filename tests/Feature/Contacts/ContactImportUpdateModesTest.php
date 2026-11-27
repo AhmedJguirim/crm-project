@@ -570,3 +570,73 @@ describe('values longer than their column', function () {
         expect($notification->data['body'])->toContain('Failed: 1');
     });
 });
+
+describe('merged contacts and companies', function () {
+    beforeEach(function () {
+        $this->ada = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Ada Lovelace', 'email' => 'ada@example.test']);
+        $this->adaOld = Contact::factory()->mergedInto($this->ada)->create(['name' => 'Ada L.', 'email' => 'ada.l@example.test']);
+        $this->globex = Company::factory()->create(['organization_id' => $this->org->id, 'name' => 'Globex', 'website' => 'globex.test']);
+        Company::factory()->mergedInto($this->globex)->create(['name' => 'Globex Old', 'website' => 'globex-old.test']);
+        $this->replaceIds = fn (string $text): string => str_replace(['{ada}', '{old}', '{globex}'], [(string) $this->ada->id, (string) $this->adaOld->id, (string) $this->globex->id], $text);
+    });
+
+    it('refuses the rows that point at a merged contact and names its survivor', function (string $mode, string $csv, string $message) {
+        $before = ($this->count)();
+        $oldBefore = ($this->fresh)($this->adaOld)->only(['name', 'email', 'deleted_at', 'merged_into_id']);
+
+        $notification = ($this->importFile)(($this->replaceIds)($csv), ImportMode::from($mode));
+
+        expect($notification->data['body'])->toMatch('/^(Imported: 0|Created: 0 \| Updated: 0) \| Failed: 1/')
+            ->and($notification->data['body'])->toContain('Row 1: '.($this->replaceIds)($message))
+            ->and(($this->fresh)($this->adaOld)->only(['name', 'email', 'deleted_at', 'merged_into_id']))->toEqual($oldBefore)
+            ->and(($this->count)())->toBe($before);
+    })->with([
+        'create only, by email' => ['create', "name,email\nAda Again,ada.l@example.test\n", "The contact with email 'ada.l@example.test' was merged into Ada Lovelace (id {ada}). Use that contact instead."],
+        'create only, by id' => ['create', "id,name,email\n{old},Ada Again,\n", 'The contact with id {old} was merged into Ada Lovelace (id {ada}). Use that contact instead.'],
+        'update only, by email' => ['update', "name,email\nAda Again,ada.l@example.test\n", "The contact with email 'ada.l@example.test' was merged into Ada Lovelace (id {ada}). Use that contact instead."],
+        'create and update, by email' => ['create_and_update', "name,email\nAda Again,ada.l@example.test\n", "The contact with email 'ada.l@example.test' was merged into Ada Lovelace (id {ada}). Use that contact instead."],
+        'update only, by id' => ['update', "id,name\n{old},Ada Again\n", 'The contact with id {old} was merged into Ada Lovelace (id {ada}). Use that contact instead.'],
+        'create and update, by id' => ['create_and_update', "id,name\n{old},Ada Again\n", 'The contact with id {old} was merged into Ada Lovelace (id {ada}). Use that contact instead.'],
+    ]);
+
+    it('keeps the plain deleted messages for a deleted contact that was not merged', function () {
+        $tom = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Tom Trash', 'email' => 'tom@example.test']);
+        $tom->delete();
+
+        $create = ($this->importFile)("name,email\nTom Again,tom@example.test\n", ImportMode::CreateOnly);
+        $update = ($this->update)("id,name\n{$tom->id},Tom Again\n");
+
+        expect($create->data['body'])->toContain("A deleted contact with email 'tom@example.test' already exists. Restore it from the trash instead of importing it again.")
+            ->and($update->data['body'])->toContain("The contact with id {$tom->id} is deleted. Restore it from the trash first.");
+    });
+
+    it('does not let an update row move a live contact onto a merged contact email', function () {
+        $notification = ($this->update)("id,email\n{$this->bob->id},ada.l@example.test\n");
+
+        expect($notification->data['body'])->toContain("Row 1: The email 'ada.l@example.test' belongs to a contact merged into Ada Lovelace (id {$this->ada->id}). It can't be reused.")
+            ->and(($this->fresh)($this->bob)->email)->toBe('bob@example.test');
+    });
+
+    it('keeps the plain message when an update row moves a contact onto a live contact email', function () {
+        $notification = ($this->update)("id,email\n{$this->bob->id},ann@example.test\n");
+
+        expect($notification->data['body'])->toContain("Row 1: A contact with email 'ann@example.test' already exists.")
+            ->and(($this->fresh)($this->bob)->email)->toBe('bob@example.test');
+    });
+
+    it('names the survivor of a merged company in the company column', function () {
+        $notification = ($this->importFile)("name,email,company\nCara,cara@example.test,Globex Old\n", ImportMode::CreateOnly);
+
+        expect($notification->data['body'])->toContain("Row 1: The company Globex Old was merged into Globex (id {$this->globex->id}). Use that company instead.")
+            ->and(Contact::withTrashed()->withoutGlobalScope('organization')->where('name', 'Cara')->exists())->toBeFalse();
+    });
+
+    it('shows a survivor name with markup as plain text in the notification', function () {
+        $this->ada->update(['name' => '<img src=x onerror=alert(1)>']);
+
+        $notification = ($this->importFile)("name,email\nAda Again,ada.l@example.test\n", ImportMode::CreateOnly);
+
+        expect($notification->data['body'])->toContain('was merged into &lt;img src=x onerror=alert(1)&gt; (id')
+            ->and($notification->data['body'])->not->toContain('<img');
+    });
+});

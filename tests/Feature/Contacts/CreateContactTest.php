@@ -266,3 +266,94 @@ test('an inline company create keeps the chosen company type', function () {
     expect($company->organization_id)->toBe($this->org->id)
         ->and($company->company_type_id)->toBe($type->id);
 });
+
+// Merged contacts keep their email
+describe('merged contact emails', function () {
+    beforeEach(function () {
+        $this->ada = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Ada Lovelace', 'email' => 'ada@example.test']);
+        $this->adaOld = Contact::factory()->mergedInto($this->ada)->create(['name' => 'Ada L.', 'email' => 'ada.l@example.test']);
+        $this->emailError = fn ($page): ?string => $page->errors()->get('data.email')[0] ?? null;
+    });
+
+    test('creating a contact with a merged contact email names the survivor', function () {
+        $page = Livewire::test(CreateContact::class)
+            ->fillForm(['name' => 'New Ada', 'email' => '  ADA.L@example.test '])
+            ->call('create')
+            ->assertHasFormErrors(['email' => 'unique']);
+
+        expect(($this->emailError)($page))->toBe('This email belongs to a contact merged into Ada Lovelace. Use that contact instead.')
+            ->and(Contact::withTrashed()->where('name', 'New Ada')->exists())->toBeFalse();
+    });
+
+    test('a live or plain trashed contact email keeps the default message', function (string $email) {
+        Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Tom Trash', 'email' => 'tom@example.test'])->delete();
+
+        $page = Livewire::test(CreateContact::class)
+            ->fillForm(['name' => 'New', 'email' => $email])
+            ->call('create')
+            ->assertHasFormErrors(['email' => 'unique']);
+
+        expect(($this->emailError)($page))->toBe('The email has already been taken.')
+            ->and(Contact::withTrashed()->where('name', 'New')->exists())->toBeFalse();
+    })->with(['plain trashed' => 'tom@example.test', 'live' => 'ada@example.test']);
+
+    test('a survivor name with markup is shown as text', function () {
+        $this->ada->update(['name' => '<img src=x onerror=alert(1)>']);
+
+        $page = Livewire::test(CreateContact::class)
+            ->fillForm(['name' => 'New Ada', 'email' => 'ada.l@example.test'])
+            ->call('create')
+            ->assertHasFormErrors(['email' => 'unique']);
+
+        expect(($this->emailError)($page))->toBe('This email belongs to a contact merged into <img src=x onerror=alert(1)>. Use that contact instead.');
+        $page->assertSee('<img src=x onerror=alert(1)>')->assertDontSeeHtml('<img src=x onerror=alert(1)>');
+    });
+
+    test('a survivor name that looks like a validator placeholder is not substituted', function (string $name) {
+        $this->ada->update(['name' => $name]);
+
+        $page = Livewire::test(CreateContact::class)
+            ->fillForm(['name' => 'New Ada', 'email' => 'ada.l@example.test'])
+            ->call('create')
+            ->assertHasFormErrors(['email' => 'unique']);
+
+        expect(str_replace("\u{200B}", '', ($this->emailError)($page)))->toBe("This email belongs to a contact merged into {$name}. Use that contact instead.");
+    })->with(['Acme :attribute', 'Acme :ATTRIBUTE', 'Acme :input']);
+
+    test('a merged contact of another organization does not change the message of a live duplicate', function () {
+        $otherOrg = User::factory()->onboardingCompleted()->withPersonalOrganization()->create()->personalOrganization();
+        $zara = Contact::factory()->create(['organization_id' => $otherOrg->id, 'name' => 'Zara', 'email' => 'zara@example.test']);
+        Contact::factory()->mergedInto($zara)->create(['name' => 'Zed', 'email' => 'dup@example.test']);
+        Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Dup', 'email' => 'dup@example.test']);
+
+        $page = Livewire::test(CreateContact::class)
+            ->fillForm(['name' => 'New', 'email' => 'dup@example.test'])
+            ->call('create')
+            ->assertHasFormErrors(['email' => 'unique']);
+
+        expect(($this->emailError)($page))->toBe('The email has already been taken.');
+    });
+
+    test('a forged array email gives a form error and not a server error', function () {
+        $page = Livewire::test(CreateContact::class)
+            ->set('data.name', 'New')
+            ->set('data.email', ['ada.l@example.test'])
+            ->call('create')
+            ->assertHasFormErrors(['email']);
+
+        expect(Contact::withTrashed()->where('name', 'New')->exists())->toBeFalse();
+    });
+
+    test('a merged contact of another organization does not block the email', function () {
+        $otherOrg = User::factory()->onboardingCompleted()->withPersonalOrganization()->create()->personalOrganization();
+        $zara = Contact::factory()->create(['organization_id' => $otherOrg->id, 'name' => 'Zara', 'email' => 'zara@example.test']);
+        Contact::factory()->mergedInto($zara)->create(['name' => 'Zed', 'email' => 'zed@example.test']);
+
+        Livewire::test(CreateContact::class)
+            ->fillForm(['name' => 'Zed', 'email' => 'zed@example.test'])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        expect(Contact::where('email', 'zed@example.test')->count())->toBe(1);
+    });
+});

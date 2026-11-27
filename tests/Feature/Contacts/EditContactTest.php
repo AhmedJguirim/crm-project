@@ -252,3 +252,26 @@ test('user can delete a contact from the edit page', function () {
 
     expect(Contact::find($contact->id))->toBeNull();
 });
+
+// Merged contacts keep their email
+test('editing a contact to a merged contact email names the survivor', function () {
+    $ada = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Ada Lovelace', 'email' => 'ada@example.test']);
+    Contact::factory()->mergedInto($ada)->create(['name' => 'Ada L.', 'email' => 'ada.l@example.test']);
+
+    $page = Livewire::test(EditContact::class, ['record' => $ada->id])
+        ->fillForm(['email' => 'ada.l@example.test'])
+        ->call('save')
+        ->assertHasFormErrors(['email' => 'unique']);
+
+    expect($page->errors()->get('data.email')[0])->toBe('This email belongs to a contact merged into Ada Lovelace. Use that contact instead.')
+        ->and($ada->fresh()->email)->toBe('ada@example.test');
+});
+
+test('editing a contact keeps its own email without a merged contact error', function () {
+    $ada = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Ada Lovelace', 'email' => 'ada@example.test']);
+
+    Livewire::test(EditContact::class, ['record' => $ada->id])
+        ->fillForm(['email' => 'ada@example.test'])
+        ->call('save')
+        ->assertHasNoFormErrors();
+});

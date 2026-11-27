@@ -13,6 +13,7 @@ use App\Services\Companies\CompanyMatcher;
 use App\Services\Imports\ImportCellParser;
 use App\Services\Owners\ImportOwnerResolver;
 use App\Support\CsvDialect;
+use App\Support\MergedRecordText;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -343,6 +344,10 @@ class CompanyImportService
 
         if ($company === null) {
             return $this->failure("No company with id {$id}.");
+        }
+
+        if ($company->isMerged()) {
+            return $this->failure("The company with id {$id} was merged into ".MergedRecordText::survivor($company).'. Use that company instead.');
         }
 
         if ($company->trashed()) {

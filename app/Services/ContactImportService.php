@@ -20,6 +20,7 @@ use App\Services\Companies\CompanyMatcher;
 use App\Services\Imports\ImportCellParser;
 use App\Services\Owners\ImportOwnerResolver;
 use App\Support\CsvDialect;
+use App\Support\MergedRecordText;
 use DateTimeInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
@@ -349,6 +350,10 @@ class ContactImportService
                 ->where('email', $email)
                 ->first();
 
+            if ($existingContact?->isMerged()) {
+                return ['success' => false, 'error' => "The contact with email '{$email}' was merged into ".MergedRecordText::survivor($existingContact).'. Use that contact instead.'];
+            }
+
             if ($existingContact?->trashed()) {
                 return ['success' => false, 'error' => "A deleted contact with email '{$email}' already exists. Restore it from the trash instead of importing it again."];
             }
@@ -519,7 +524,7 @@ class ContactImportService
 
     /**
      * The error of an email-less row whose `id` cell names an existing contact of the organization (a re-import of an
-     * export), or null when the cell is blank, not digits only or names no contact of the organization.
+     * export; a merged one names its survivor), or null when the cell is blank, not digits only or names no contact of the organization.
      *
      * @param  array<string, string>  $row
      */
@@ -538,6 +543,10 @@ class ContactImportService
 
         if ($contact === null) {
             return null;
+        }
+
+        if ($contact->isMerged()) {
+            return "The contact with id {$id} was merged into ".MergedRecordText::survivor($contact).'. Use that contact instead.';
         }
 
         if ($contact->trashed()) {
@@ -593,6 +602,10 @@ class ContactImportService
                 : $this->failure("No contact with email '{$email}'.");
         }
 
+        if ($contact->isMerged()) {
+            return $this->failure("The contact with email '{$email}' was merged into ".MergedRecordText::survivor($contact).'. Use that contact instead.');
+        }
+
         if ($contact->trashed()) {
             return $this->failure("A deleted contact with email '{$email}' exists. Restore it from the trash first.");
         }
@@ -618,6 +631,10 @@ class ContactImportService
 
         if ($contact === null) {
             return $this->failure("No contact with id {$id}.");
+        }
+
+        if ($contact->isMerged()) {
+            return $this->failure("The contact with id {$id} was merged into ".MergedRecordText::survivor($contact).'. Use that contact instead.');
         }
 
         if ($contact->trashed()) {
@@ -787,7 +804,8 @@ class ContactImportService
     }
 
     /**
-     * Why the contact can't get this other email: it is not an address, or another contact (a deleted one too) has it.
+     * Why the contact can't get this other email: it is not an address, or another contact (a deleted one too) has it;
+     * a merged contact's email names the contact it was merged into.
      */
     private function emailChangeError(Contact $contact, string $email): ?string
     {
@@ -799,9 +817,17 @@ class ContactImportService
             ->where('organization_id', $this->organizationId)
             ->where('email', $email)
             ->whereKeyNot($contact->getKey())
-            ->exists();
+            ->first();
 
-        return $taken ? "A contact with email '{$email}' already exists." : null;
+        if ($taken === null) {
+            return null;
+        }
+
+        if ($taken->isMerged()) {
+            return "The email '{$email}' belongs to a contact merged into ".MergedRecordText::survivor($taken).". It can't be reused.";
+        }
+
+        return "A contact with email '{$email}' already exists.";
     }
 
     /**

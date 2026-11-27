@@ -3,6 +3,7 @@
 namespace App\Services\Companies;
 
 use App\Models\Company;
+use App\Support\MergedRecordText;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
@@ -203,6 +204,10 @@ class CompanyMatcher
 
     private function inTrash(Company $company, ?string $name, ?string $domain): CompanyMatch
     {
+        if ($company->isMerged()) {
+            return CompanyMatch::failed("The company {$company->name} was merged into ".MergedRecordText::survivor($company).'. Use that company instead.', $name, $domain);
+        }
+
         return CompanyMatch::failed("The company {$company->name} is in the trash. Restore it first.", $name, $domain);
     }
 

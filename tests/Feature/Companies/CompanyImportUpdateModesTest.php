@@ -326,3 +326,16 @@ it('tells in update modes that rows were kept when the import crashes', function
 
     expect(DatabaseNotification::where('notifiable_id', $this->user->id)->sole()->data['body'])->toContain('existing companies will be reported as already existing');
 });
+
+it('refuses a merged company by id and names its survivor', function (string $mode) {
+    $survivor = Company::factory()->create(['organization_id' => $this->org->id, 'name' => 'Globex', 'website' => 'globex.test']);
+    $old = Company::factory()->mergedInto($survivor)->create(['name' => 'Globex Old', 'website' => 'globex-old.test']);
+    $before = ($this->fresh)($old)->only(['name', 'website', 'deleted_at', 'merged_into_id']);
+    $count = ($this->count)();
+
+    $notification = ($this->importFile)("id,name\n{$old->id},Renamed\n", ImportMode::from($mode));
+
+    expect($notification->data['body'])->toContain("Row 1: The company with id {$old->id} was merged into Globex (id {$survivor->id}). Use that company instead.")
+        ->and(($this->fresh)($old)->only(['name', 'website', 'deleted_at', 'merged_into_id']))->toEqual($before)
+        ->and(($this->count)())->toBe($count);
+})->with(['update', 'create_and_update']);
