@@ -10,6 +10,7 @@ use App\Filament\Resources\Contacts\Widgets\ContactActivityFeed;
 use App\Filament\Resources\Contacts\Widgets\ContactDetailsWidget;
 use App\Models\Contact;
 use App\Models\CustomField;
+use App\Support\MergedRecordText;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Infolists\Components\TextEntry;
@@ -42,7 +43,7 @@ class ViewContact extends Page
             return parent::getSubheading();
         }
 
-        $survivorName = $contact->mergedInto?->name;
+        $survivorName = MergedRecordText::finalSurvivor($contact)?->name;
 
         return $survivorName === null
             ? 'This record was merged and is read-only.'

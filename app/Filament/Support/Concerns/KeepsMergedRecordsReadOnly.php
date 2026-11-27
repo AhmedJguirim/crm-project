@@ -2,6 +2,7 @@
 
 namespace App\Filament\Support\Concerns;
 
+use App\Support\MergedRecordText;
 use App\Support\NotificationText;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -57,7 +58,7 @@ trait KeepsMergedRecordsReadOnly
         }
 
         $record = $this->getRecord();
-        $survivorName = $record->mergedInto?->name ?? 'another record';
+        $survivorName = MergedRecordText::finalSurvivor($record)?->name ?? 'another record';
 
         Notification::make()
             ->danger()
@@ -74,7 +75,7 @@ trait KeepsMergedRecordsReadOnly
             return parent::getSubheading();
         }
 
-        $survivorName = $this->getRecord()->mergedInto?->name;
+        $survivorName = MergedRecordText::finalSurvivor($this->getRecord())?->name;
 
         return $survivorName === null
             ? 'This record was merged and is read-only.'

@@ -12,6 +12,7 @@ use App\Models\Contact;
 use App\Models\CustomField;
 use App\Services\Contacts\ContactMerger;
 use App\Services\Contacts\PossibleDuplicateContacts;
+use App\Support\MergedRecordText;
 use App\Support\NotificationText;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -42,7 +43,7 @@ use Illuminate\Support\Facades\Gate;
  * phone and name fields. The other contact is picked in the modal among the contacts the warning lists, and every id
  * the browser sends is checked again on the server against that same query.
  *
- * `mergedIntoLink()` is the header button of a merged contact's pages that opens the contact it was merged into.
+ * `mergedIntoLink()` is the header button of a merged contact's pages that opens the contact at the end of its merge chain.
  */
 class MergeContactsAction
 {
@@ -216,11 +217,11 @@ class MergeContactsAction
     public static function mergedIntoLink(): Action
     {
         return Action::make('mergedInto')
-            ->label(fn (Contact $record): string => 'Merged into '.$record->mergedInto?->name)
+            ->label(fn (Contact $record): string => 'Merged into '.MergedRecordText::finalSurvivor($record)?->name)
             ->icon(Heroicon::OutlinedArrowTopRightOnSquare)
             ->color('gray')
-            ->url(fn (Contact $record): string => ContactResource::getUrl('view', ['record' => $record->merged_into_id]))
-            ->visible(fn (Contact $record): bool => $record->isMerged() && $record->mergedInto !== null);
+            ->url(fn (Contact $record): string => ContactResource::getUrl('view', ['record' => MergedRecordText::finalSurvivor($record)]))
+            ->visible(fn (Contact $record): bool => $record->isMerged() && MergedRecordText::finalSurvivor($record) !== null);
     }
 
     /**

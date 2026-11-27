@@ -16,6 +16,7 @@ use App\Models\Deal;
 use App\Models\Segment;
 use App\Services\Companies\CompanyMerger;
 use App\Services\Companies\PossibleDuplicateCompanies;
+use App\Support\MergedRecordText;
 use App\Support\NotificationText;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
@@ -52,7 +53,7 @@ use Illuminate\Support\Str;
  * name and website fields. The other company is picked in the modal among the companies the hint lists, and every id the
  * browser sends is checked again on the server against that same query.
  *
- * `mergedIntoLink()` is the header button of a merged company's edit page that opens the company it was merged into.
+ * `mergedIntoLink()` is the header button of a merged company's edit page that opens the company at the end of its merge chain.
  */
 class MergeCompaniesAction
 {
@@ -230,11 +231,11 @@ class MergeCompaniesAction
     public static function mergedIntoLink(): Action
     {
         return Action::make('mergedInto')
-            ->label(fn (Company $record): string => 'Merged into '.$record->mergedInto?->name)
+            ->label(fn (Company $record): string => 'Merged into '.MergedRecordText::finalSurvivor($record)?->name)
             ->icon(Heroicon::OutlinedArrowTopRightOnSquare)
             ->color('gray')
-            ->url(fn (Company $record): string => CompanyResource::getUrl('edit', ['record' => $record->merged_into_id]))
-            ->visible(fn (Company $record): bool => $record->isMerged() && $record->mergedInto !== null);
+            ->url(fn (Company $record): string => CompanyResource::getUrl('edit', ['record' => MergedRecordText::finalSurvivor($record)]))
+            ->visible(fn (Company $record): bool => $record->isMerged() && MergedRecordText::finalSurvivor($record) !== null);
     }
 
     /**
