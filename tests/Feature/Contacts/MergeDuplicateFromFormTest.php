@@ -158,6 +158,78 @@ it('offers ten candidates at most and resets the values when the pick changes', 
         ]);
 });
 
+it('shows the owners of several candidates without loading them one by one', function () {
+    $this->marcus->forceFill(['owner_id' => $this->owner->id])->save();
+    $this->chloe->forceFill(['owner_id' => $this->admin->id])->save();
+    $dora = Contact::factory()->create([
+        'organization_id' => $this->org->id,
+        'name' => 'Dora Dup',
+        'email' => null,
+        'phone' => '+33 6 12 34 56 78',
+        'owner_id' => $this->member->id,
+        'created_at' => '2026-11-03 09:00:00',
+    ]);
+
+    $page = ($this->edit)($this->marcus)->mountAction(($this->link)());
+
+    $page->assertHasNoActionErrors()->assertActionDataSet(['with' => $this->chloe->id]);
+    expect(($this->modalHtml)($page))->toContain('Olive Owner')->toContain('Adam Admin')->not->toContain('Mia Member');
+
+    $page->set('mountedActions.0.data.with', $dora->id);
+
+    expect(($this->modalHtml)($page))->toContain('Olive Owner')->toContain('Mia Member');
+});
+
+it('eager-loads the owner of a picked candidate', function () {
+    $dan = ($this->userWith)(OrganizationRole::Member, 'Dan Dupont');
+    $this->marcus->forceFill(['owner_id' => $this->admin->id])->save();
+    $this->chloe->forceFill(['owner_id' => $this->member->id])->save();
+    $dora = Contact::factory()->create([
+        'organization_id' => $this->org->id,
+        'name' => 'Dora Dup',
+        'email' => null,
+        'phone' => '+33 6 12 34 56 78',
+        'owner_id' => $dan->id,
+        'created_at' => '2026-11-03 09:00:00',
+    ]);
+
+    $page = ($this->edit)($this->marcus)->mountAction(($this->link)());
+
+    $lazyOwnerReads = function (Closure $step): array {
+        $reads = [];
+        DB::listen(function ($query) use (&$reads): void {
+            if (str_contains($query->sql, 'from "users" where "users"."id" = ? limit 1')) {
+                $reads[] = $query->bindings[0];
+            }
+        });
+        $step();
+
+        return $reads;
+    };
+
+    expect($lazyOwnerReads(fn () => $page->set('mountedActions.0.data.with', $dora->id)))->not->toContain($dan->id);
+
+    expect($lazyOwnerReads(fn () => $page->callMountedAction()))->not->toContain($dan->id);
+});
+
+it('marks a candidate owned by a removed member', function () {
+    $this->marcus->forceFill(['owner_id' => $this->owner->id])->save();
+    $this->chloe->forceFill(['owner_id' => $this->admin->id])->save();
+    Contact::factory()->create([
+        'organization_id' => $this->org->id,
+        'name' => 'Dora Dup',
+        'email' => null,
+        'phone' => '+33 6 12 34 56 78',
+        'owner_id' => $this->member->id,
+        'created_at' => '2026-11-03 09:00:00',
+    ]);
+    $this->org->members()->detach($this->admin);
+
+    $page = ($this->edit)($this->marcus)->mountAction(($this->link)());
+
+    expect(($this->modalHtml)($page))->toContain('Adam Admin (no longer a member)');
+});
+
 it('shows the link to admins and the owner only', function (string $user, bool $visible) {
     $this->actingAs($this->{$user});
     Filament::setTenant($this->org);

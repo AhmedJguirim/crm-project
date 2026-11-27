@@ -55,6 +55,8 @@ class MergeContactsAction
         'owner_id' => 'Contact owner',
     ];
 
+    private const PAIR_RELATIONS = ['owner.organizations'];
+
     private const NOT_EXACTLY_TWO = 'Select exactly two contacts to merge.';
 
     private const STALE = 'One of these contacts was deleted or merged in the meantime. Refresh the page and try again.';
@@ -185,7 +187,7 @@ class MergeContactsAction
                 ];
             })
             ->action(function (Action $action, ?Contact $record, Get $schemaGet, mixed $livewire, array $data) use ($field): void {
-                $live = $record === null ? null : Contact::query()->whereKey($record->id)->first();
+                $live = $record === null ? null : Contact::query()->with(self::PAIR_RELATIONS)->whereKey($record->id)->first();
 
                 if ($live === null || $live->isMerged()) {
                     self::refuse(self::STALE, $action);
@@ -317,7 +319,7 @@ class MergeContactsAction
             return new Collection;
         }
 
-        return (clone $query)->orderBy('name')->orderBy('id')->limit(10)->get();
+        return (clone $query)->with(self::PAIR_RELATIONS)->orderBy('name')->orderBy('id')->limit(10)->get();
     }
 
     /**
@@ -331,7 +333,7 @@ class MergeContactsAction
             return null;
         }
 
-        return (clone $query)->whereKey((int) $id)->first();
+        return (clone $query)->with(self::PAIR_RELATIONS)->whereKey((int) $id)->first();
     }
 
     /**
