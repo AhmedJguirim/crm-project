@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\ParallelTesting;
 use Monolog\Handler\TestHandler;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
+use Throwable;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -19,16 +21,21 @@ abstract class TestCase extends BaseTestCase
 
     public const string NO_VITE_HOT_FILE = '/nonexistent/crm-tests/vite.hot';
 
+    private const string SCHEMA_RESET_LOG = 'logs/parallel-schema-reset.log';
+
     /**
      * Creates the application and runs the safety guards right away, before the parallel callbacks and the
      * traits (`RefreshDatabase` would run `migrate:fresh` on whatever database is configured). It also clears the
-     * trusted host patterns that Symfony keeps in a static, so a test that ran as production cannot refuse the next test's host. It also points the security log at memory (BUG-87).
+     * trusted host patterns that Symfony keeps in a static, so a test that ran as production cannot refuse the next test's host. It also points the security log at memory (BUG-87). Every test connection is tagged with an
+     * `application_name` naming the worker token and the process id, so a stray session can be traced to its run (BUG-102).
      */
     protected function refreshApplication(): void
     {
         SymfonyRequest::setTrustedHosts([]);
 
         parent::refreshApplication();
+
+        config(['database.connections.pgsql.application_name' => self::connectionApplicationName(ParallelTesting::token(), (int) getmypid())]);
 
         $this->refuseRealMailOrQueue();
         $this->refuseNonTestingDatabase();
@@ -38,6 +45,9 @@ abstract class TestCase extends BaseTestCase
     /**
      * Closes the stray sessions on the worker database before the traits (and so `RefreshDatabase`'s
      * `migrate:fresh`) run, so a process left over from an interrupted run cannot deadlock the schema drop (BUG-73).
+     * When the first reset of a worker still hits a deadlock (`40P01`), the other sessions are written to
+     * `storage/logs/parallel-schema-reset.log`, terminated again and the reset is retried once; a second failure is
+     * recorded and rethrown unchanged (BUG-102).
      *
      * @return array<class-string, class-string>
      */
@@ -45,7 +55,56 @@ abstract class TestCase extends BaseTestCase
     {
         $this->closeStrayWorkerSessions();
 
-        return parent::setUpTraits();
+        try {
+            return parent::setUpTraits();
+        } catch (QueryException $exception) {
+            if (! $this->shouldRetryAfter($exception)) {
+                throw $exception;
+            }
+
+            $this->recordSchemaResetDeadlock($exception, 1, storage_path(self::SCHEMA_RESET_LOG));
+            $this->terminateOtherSessionsOnCurrentDatabase();
+
+            try {
+                return parent::setUpTraits();
+            } catch (QueryException $second) {
+                $this->recordSchemaResetDeadlock($second, 2, storage_path(self::SCHEMA_RESET_LOG));
+
+                throw $second;
+            }
+        }
+    }
+
+    /**
+     * The tag every test connection carries in `pg_stat_activity.application_name`: the parallel worker token and the
+     * process id, or `serial` outside a parallel run (BUG-102).
+     */
+    private static function connectionApplicationName(string|false|null $token, int $pid): string
+    {
+        if (is_string($token) && $token !== '') {
+            return 'crm-tests:w'.$token.':pid'.$pid;
+        }
+
+        return 'crm-tests:serial:pid'.$pid;
+    }
+
+    /**
+     * Whether a failed schema reset is retried: only a deadlock (`40P01`) on the first reset of a worker database
+     * (the same guard as the BUG-73 cleanup). Any other error is rethrown untouched (BUG-102).
+     */
+    private static function shouldRetrySchemaReset(string|int $sqlState, string $database, string|false|null $token, bool $migrated): bool
+    {
+        return $sqlState === '40P01' && self::shouldCloseStrayWorkerSessions($database, $token, $migrated);
+    }
+
+    private function shouldRetryAfter(QueryException $exception): bool
+    {
+        return self::shouldRetrySchemaReset(
+            $exception->getCode(),
+            (string) config('database.connections.pgsql.database'),
+            ParallelTesting::token(),
+            RefreshDatabaseState::$migrated,
+        );
     }
 
     /**
@@ -67,6 +126,44 @@ abstract class TestCase extends BaseTestCase
     protected function terminateOtherSessionsOnCurrentDatabase(): int
     {
         return count(DB::select('select pg_terminate_backend(pid, 5000) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()'));
+    }
+
+    /**
+     * Every other session on the current database with what is needed to trace it to a process (BUG-102).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function otherSessionsOnCurrentDatabase(): array
+    {
+        return array_map(
+            fn (object $row): array => (array) $row,
+            DB::select('select pid, application_name, client_addr::text as client_addr, client_port, backend_start, xact_start, state, wait_event_type, left(query, 200) as query from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() order by pid'),
+        );
+    }
+
+    /**
+     * Appends one JSON line to `$path` describing a failed schema reset and every other session on the database. It
+     * never throws, so a failure to record cannot hide the real error (BUG-102).
+     */
+    protected function recordSchemaResetDeadlock(QueryException $exception, int $attempt, string $path): void
+    {
+        try {
+            $line = json_encode([
+                'at' => now('UTC')->toIso8601String(),
+                'database' => config('database.connections.pgsql.database'),
+                'token' => ParallelTesting::token(),
+                'pid' => getmypid(),
+                'application_name' => config('database.connections.pgsql.application_name'),
+                'attempt' => $attempt,
+                'error' => mb_substr(strtok($exception->getMessage(), "\n") ?: '', 0, 300),
+                'sessions' => $this->otherSessionsOnCurrentDatabase(),
+            ], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+
+            if ($line !== false) {
+                file_put_contents($path, $line.PHP_EOL, FILE_APPEND | LOCK_EX);
+            }
+        } catch (Throwable) {
+        }
     }
 
     /**
