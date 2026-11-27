@@ -16,6 +16,7 @@ use App\Models\Deal;
 use App\Models\Segment;
 use App\Models\User;
 use App\Services\Segments\SegmentUsage;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -305,20 +306,49 @@ class CompanyMerger
     }
 
     /**
-     * Adds the loser's contacts (trashed ones too) to the survivor. The loser keeps its own links.
+     * Adds the loser's contacts of the organization (trashed ones too) to the survivor with one `insert … select`, so the
+     * number of queries does not grow with the number of contacts. The loser keeps its own links, the survivor's own
+     * links keep their timestamps.
      *
      * @return array{contacts: array<int, int>} The ids newly linked to the survivor, ascending.
      */
     private function unionContacts(Company $survivor, Company $loser): array
     {
-        $contacts = $survivor->contacts()->syncWithoutDetaching(
-            $loser->contacts()->withoutGlobalScope('organization')->withTrashed()->pluck('contacts.id')->all()
+        $ids = $this->loserContactsMissingOnSurvivor($survivor, $loser)
+            ->pluck('company_contact.contact_id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+
+        if ($ids === []) {
+            return ['contacts' => []];
+        }
+
+        $now = $survivor->freshTimestampString();
+
+        DB::table('company_contact')->insertOrIgnoreUsing(
+            ['company_id', 'contact_id', 'created_at', 'updated_at'],
+            $this->loserContactsMissingOnSurvivor($survivor, $loser)
+                ->selectRaw('CAST(? AS bigint), company_contact.contact_id, CAST(? AS timestamp(0)), CAST(? AS timestamp(0))', [$survivor->id, $now, $now])
         );
 
-        $attached = array_map('intval', $contacts['attached']);
-        sort($attached);
+        return ['contacts' => $ids];
+    }
 
-        return ['contacts' => $attached];
+    /**
+     * The loser's links to contacts of the survivor's organization (trashed ones included) that the survivor lacks, by contact id.
+     */
+    private function loserContactsMissingOnSurvivor(Company $survivor, Company $loser): QueryBuilder
+    {
+        return DB::table('company_contact')
+            ->join('contacts', 'contacts.id', '=', 'company_contact.contact_id')
+            ->where('company_contact.company_id', $loser->id)
+            ->where('contacts.organization_id', $survivor->organization_id)
+            ->whereNotExists(fn (QueryBuilder $query) => $query
+                ->select('survivor_links.contact_id')
+                ->from('company_contact as survivor_links')
+                ->where('survivor_links.company_id', $survivor->id)
+                ->whereColumn('survivor_links.contact_id', 'company_contact.contact_id'))
+            ->orderBy('company_contact.contact_id');
     }
 
     /**

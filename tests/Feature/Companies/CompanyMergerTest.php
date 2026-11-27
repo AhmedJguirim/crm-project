@@ -382,6 +382,103 @@ describe('linked rows', function () {
             ->and($deal->fresh()->company_id)->toBe($this->survivor->id)
             ->and($deal->fresh()->updated_at->toDateTimeString())->toBe('2026-11-26 10:00:00');
     });
+
+    it('links the contacts with the same number of queries for 2 and for 40 linked contacts', function () {
+        Segment::factory()->for($this->org)->published()->create();
+        Queue::fake();
+        $organizationId = $this->org->id;
+        $pair = function (string $name, int $contacts) use ($organizationId): array {
+            $survivor = Company::factory()->create(['organization_id' => $organizationId, 'name' => "{$name} survivor", 'notes' => null, 'address_id' => null]);
+            $loser = Company::factory()->create(['organization_id' => $organizationId, 'name' => "{$name} loser", 'notes' => null, 'address_id' => null]);
+            $loser->contacts()->attach(Contact::factory()->count($contacts)->create(['organization_id' => $organizationId])->modelKeys());
+
+            return [Company::find($survivor->id), Company::find($loser->id)];
+        };
+        [$smallSurvivor, $smallLoser] = $pair('Small', 2);
+        [$bigSurvivor, $bigLoser] = $pair('Big', 40);
+
+        $queries = 0;
+        $counting = false;
+        DB::listen(function () use (&$queries, &$counting): void {
+            if ($counting) {
+                $queries++;
+            }
+        });
+        $counts = [];
+
+        foreach ([[$smallSurvivor, $smallLoser], [$bigSurvivor, $bigLoser]] as [$survivor, $loser]) {
+            $queries = 0;
+            $counting = true;
+            ($this->merge)([], null, $survivor, $loser);
+            $counting = false;
+            $counts[] = $queries;
+        }
+
+        expect(DB::table('company_contact')->where('company_id', $smallSurvivor->id)->count())->toBe(2)
+            ->and(DB::table('company_contact')->where('company_id', $bigSurvivor->id)->count())->toBe(40)
+            ->and($counts[1])->toBe($counts[0]);
+    });
+
+    it('gives the new links the merge time and leaves the old links their own', function () {
+        $ann = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Ann']);
+        $bob = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Bob']);
+        $this->travelTo('2026-11-20 08:00:00');
+        $this->survivor->contacts()->attach($ann->id);
+        $this->loser->contacts()->attach([$ann->id, $bob->id]);
+        $this->travelTo('2026-11-26 10:00:00');
+
+        ($this->merge)();
+
+        $link = fn (Contact $contact, string $column): mixed => DB::table('company_contact')
+            ->where('company_id', $this->survivor->id)->where('contact_id', $contact->id)->value($column);
+
+        expect($link($bob, 'created_at'))->toBe('2026-11-26 10:00:00')
+            ->and($link($bob, 'updated_at'))->toBe('2026-11-26 10:00:00')
+            ->and($link($ann, 'created_at'))->toBe('2026-11-20 08:00:00')
+            ->and($link($ann, 'updated_at'))->toBe('2026-11-20 08:00:00')
+            ->and(($this->trashedLoser)()->merge_snapshot['added_to_survivor']['contacts'])->toBe([$bob->id]);
+    });
+
+    it('does not copy a forced link to a contact of another organization', function () {
+        $mallory = Contact::factory()->create(['organization_id' => Organization::factory()->create()->id, 'name' => 'Mallory']);
+        $bob = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Bob']);
+        $this->loser->contacts()->attach($bob->id);
+        DB::table('company_contact')->insert(['company_id' => $this->loser->id, 'contact_id' => $mallory->id, 'created_at' => now(), 'updated_at' => now()]);
+
+        ($this->merge)();
+
+        expect(DB::table('company_contact')->where('company_id', $this->survivor->id)->pluck('contact_id')->all())->toBe([$bob->id])
+            ->and(($this->trashedLoser)()->merge_snapshot['added_to_survivor']['contacts'])->toBe([$bob->id]);
+    });
+
+    it('adds nothing when every contact of the loser is already linked to the survivor', function () {
+        $ann = Contact::factory()->create(['organization_id' => $this->org->id]);
+        $bob = Contact::factory()->create(['organization_id' => $this->org->id]);
+        $this->survivor->contacts()->attach([$ann->id, $bob->id]);
+        $this->loser->contacts()->attach([$ann->id, $bob->id]);
+
+        $inserts = 0;
+        DB::listen(function ($query) use (&$inserts): void {
+            if (str_starts_with(strtolower($query->sql), 'insert into "company_contact"')) {
+                $inserts++;
+            }
+        });
+
+        ($this->merge)();
+
+        expect(DB::table('company_contact')->where('company_id', $this->survivor->id)->count())->toBe(2)
+            ->and($inserts)->toBe(0)
+            ->and(($this->trashedLoser)()->merge_snapshot['added_to_survivor']['contacts'])->toBe([]);
+    });
+
+    it('snapshots the linked contacts in ascending id order whatever the order they were linked in', function () {
+        $contacts = Contact::factory()->count(3)->create(['organization_id' => $this->org->id])->sortBy('id')->values();
+        $this->loser->contacts()->attach($contacts->reverse()->pluck('id')->all());
+
+        ($this->merge)();
+
+        expect(($this->trashedLoser)()->merge_snapshot['added_to_survivor']['contacts'])->toBe($contacts->pluck('id')->all());
+    });
 });
 
 describe('values', function () {

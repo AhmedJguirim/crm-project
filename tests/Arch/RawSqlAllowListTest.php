@@ -50,6 +50,9 @@ function rawSqlAllowList(): array
         'Models/User.php' => [
             'constant' => 'lower(users.email) = ? with the email as a binding',
         ],
+        'Services/Companies/CompanyMerger.php' => [
+            'constant' => 'selectRaw of CAST(? AS bigint), the contact id column and CAST(? AS timestamp(0)) twice for the insert … select that links the loser\'s contacts (REF-53); the survivor id and the timestamp are bindings',
+        ],
         'Services/Companies/CompanyMatcher.php' => [
             'constant' => 'lower(trim(name)) = ? with the name as a binding',
         ],

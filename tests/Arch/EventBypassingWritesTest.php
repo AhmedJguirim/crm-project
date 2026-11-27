@@ -23,6 +23,7 @@ function eventBypassingWritesAllowList(): array
         ],
         'Services/Companies/CompanyMerger.php' => [
             'model-query' => 'On purpose: a company merge moves every activity and deal of the loser with one update per kind (REF-52), then queues the segment resync of the moved rows in the same code: one ResyncContactSegments per distinct contact, or one SyncSegmentMembership per published segment with an activity or deal condition above CompanyMerger::MAX_CONTACT_RESYNCS contacts (REF-54).',
+            'table-query' => 'On purpose: a company merge links the loser\'s contacts to the survivor with one insert … select (REF-53), then queues one SyncSegmentMembership per published segment with a company condition in the same transaction (company conditions are the only reader of company_contact).',
         ],
     ];
 }
