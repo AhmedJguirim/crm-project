@@ -2,9 +2,13 @@
 
 namespace Tests;
 
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Foundation\Vite;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\ParallelTesting;
 use Monolog\Handler\TestHandler;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
@@ -29,6 +33,60 @@ abstract class TestCase extends BaseTestCase
         $this->refuseRealMailOrQueue();
         $this->refuseNonTestingDatabase();
         $this->routeSecurityLogToMemory();
+    }
+
+    /**
+     * Closes the stray sessions on the worker database before the traits (and so `RefreshDatabase`'s
+     * `migrate:fresh`) run, so a process left over from an interrupted run cannot deadlock the schema drop (BUG-73).
+     *
+     * @return array<class-string, class-string>
+     */
+    protected function setUpTraits()
+    {
+        $this->closeStrayWorkerSessions();
+
+        return parent::setUpTraits();
+    }
+
+    /**
+     * Whether the sessions of other processes on the database must be closed before the schema reset: only for a
+     * parallel worker database (`srw-crm-test_test_<n>`), and only while the reset is still to come. Never the base
+     * testing database and never another database (BUG-73).
+     */
+    private static function shouldCloseStrayWorkerSessions(string $database, string|false|null $token, bool $migrated): bool
+    {
+        return ! $migrated
+            && (bool) $token
+            && preg_match('/^'.preg_quote(self::TESTING_DATABASE, '/').'_test_\d+\z/', $database) === 1;
+    }
+
+    /**
+     * Terminates every other session on the current database, waiting up to 5 seconds for each one to exit so its
+     * locks are gone before the schema drop. Returns how many sessions were targeted (BUG-73).
+     */
+    protected function terminateOtherSessionsOnCurrentDatabase(): int
+    {
+        return count(DB::select('select pg_terminate_backend(pid, 5000) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()'));
+    }
+
+    /**
+     * Runs the session cleanup for the first test of a parallel worker that uses `RefreshDatabase` (BUG-73).
+     */
+    private function closeStrayWorkerSessions(): void
+    {
+        if (! isset(class_uses_recursive(static::class)[RefreshDatabase::class])) {
+            return;
+        }
+
+        $shouldClose = self::shouldCloseStrayWorkerSessions(
+            (string) config('database.connections.pgsql.database'),
+            ParallelTesting::token(),
+            RefreshDatabaseState::$migrated,
+        );
+
+        if ($shouldClose) {
+            $this->terminateOtherSessionsOnCurrentDatabase();
+        }
     }
 
     /**
