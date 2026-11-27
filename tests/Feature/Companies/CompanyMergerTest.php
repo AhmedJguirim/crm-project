@@ -10,6 +10,7 @@ use App\Enums\SegmentOperator;
 use App\Exceptions\CompanyMergeRefused;
 use App\Filament\Resources\Companies\Pages\EditCompany;
 use App\Filament\Resources\Companies\Pages\ListCompanies;
+use App\Jobs\ResyncContactSegments;
 use App\Jobs\SyncSegmentMembership;
 use App\Models\Activity;
 use App\Models\Address;
@@ -28,6 +29,7 @@ use Filament\Facades\Filament;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 
 const COMPANY_MERGE_STALE = 'One of these companies was deleted or merged in the meantime. Refresh the page and try again.';
@@ -177,6 +179,102 @@ describe('linked rows', function () {
         ($this->merge)();
 
         expect($foreignActivity->fresh()->company_id)->toBe($foreignCompany->id);
+    });
+
+    it('queues the resync of each moved row\'s contact exactly once and snapshots the moved ids', function () {
+        Segment::factory()->for($this->org)->published()->create();
+        $ann = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Ann']);
+        $bob = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Bob']);
+        $dan = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Dan']);
+        $bystander = Company::factory()->create(['organization_id' => $this->org->id]);
+        $activities = [
+            Activity::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id, 'contact_id' => $ann->id]),
+            Activity::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id, 'contact_id' => $bob->id]),
+            Activity::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id, 'contact_id' => $bob->id]),
+            Activity::factory()->onlyOnCompany($this->loser)->create(),
+        ];
+        $deals = [
+            Deal::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id, 'contact_id' => $ann->id]),
+            Deal::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id, 'contact_id' => null]),
+        ];
+        Activity::factory()->create(['organization_id' => $this->org->id, 'company_id' => $bystander->id, 'contact_id' => $dan->id]);
+        Queue::fake();
+
+        ($this->merge)();
+
+        Queue::assertPushed(ResyncContactSegments::class, 2);
+        Queue::assertPushed(ResyncContactSegments::class, fn (ResyncContactSegments $job): bool => $job->contactId === $ann->id);
+        Queue::assertPushed(ResyncContactSegments::class, fn (ResyncContactSegments $job): bool => $job->contactId === $bob->id);
+        Queue::assertNotPushed(ResyncContactSegments::class, fn (ResyncContactSegments $job): bool => $job->contactId === $dan->id);
+        expect(($this->trashedLoser)()->merge_snapshot['moved'])->toEqual([
+            'activities' => collect($activities)->map->getKey()->sort()->values()->all(),
+            'deals' => collect($deals)->map->getKey()->sort()->values()->all(),
+        ]);
+    });
+
+    it('queues the resync of a contact that only has a deal on the loser', function () {
+        Segment::factory()->for($this->org)->published()->create();
+        $eve = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Eve']);
+        Deal::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id, 'contact_id' => $eve->id]);
+        Queue::fake();
+
+        ($this->merge)();
+
+        Queue::assertPushed(ResyncContactSegments::class, 1);
+        Queue::assertPushed(ResyncContactSegments::class, fn (ResyncContactSegments $job): bool => $job->contactId === $eve->id);
+    });
+
+    it('runs the same number of queries whatever the number of moved rows', function () {
+        Segment::factory()->for($this->org)->published()->create();
+        Queue::fake();
+        $organizationId = $this->org->id;
+        $pair = function (string $name, int $activities, int $deals) use ($organizationId): array {
+            $survivor = Company::factory()->create(['organization_id' => $organizationId, 'name' => "{$name} survivor", 'notes' => null, 'address_id' => null]);
+            $loser = Company::factory()->create(['organization_id' => $organizationId, 'name' => "{$name} loser", 'notes' => null, 'address_id' => null]);
+            Activity::factory()->count($activities)->create(['organization_id' => $organizationId, 'company_id' => $loser->id]);
+            Deal::factory()->count($deals)->state(fn (): array => [
+                'contact_id' => Contact::factory()->create(['organization_id' => $organizationId])->id,
+            ])->create(['organization_id' => $organizationId, 'company_id' => $loser->id]);
+
+            return [Company::find($survivor->id), Company::find($loser->id)];
+        };
+        [$smallSurvivor, $smallLoser] = $pair('Small', 2, 1);
+        [$bigSurvivor, $bigLoser] = $pair('Big', 40, 20);
+
+        $queries = 0;
+        $counting = false;
+        DB::listen(function () use (&$queries, &$counting): void {
+            if ($counting) {
+                $queries++;
+            }
+        });
+        $counts = [];
+
+        foreach ([[$smallSurvivor, $smallLoser], [$bigSurvivor, $bigLoser]] as [$survivor, $loser]) {
+            $queries = 0;
+            $counting = true;
+            ($this->merge)([], null, $survivor, $loser);
+            $counting = false;
+            $counts[] = $queries;
+        }
+
+        expect(Activity::where('company_id', $bigSurvivor->id)->count())->toBe(40)
+            ->and($counts[1])->toBe($counts[0])
+            ->and($counts[1])->toBeLessThan(30);
+    });
+
+    it('moves updated_at with the bulk update', function () {
+        $this->travelTo('2026-11-20 08:00:00');
+        $activity = Activity::factory()->onlyOnCompany($this->loser)->create();
+        $deal = Deal::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id]);
+        $this->travelTo('2026-11-26 10:00:00');
+
+        ($this->merge)();
+
+        expect($activity->fresh()->company_id)->toBe($this->survivor->id)
+            ->and($activity->fresh()->updated_at->toDateTimeString())->toBe('2026-11-26 10:00:00')
+            ->and($deal->fresh()->company_id)->toBe($this->survivor->id)
+            ->and($deal->fresh()->updated_at->toDateTimeString())->toBe('2026-11-26 10:00:00');
     });
 });
 
@@ -618,14 +716,18 @@ describe('refusals', function () {
     it('rolls everything back when a write fails midway', function () {
         Activity::factory()->onlyOnCompany($this->loser)->create();
         Deal::factory()->create(['organization_id' => $this->org->id, 'company_id' => $this->loser->id]);
-        Deal::saving(function (): never {
-            throw new RuntimeException('boom');
+        $thrown = false;
+        DB::listen(function ($query) use (&$thrown): void {
+            if (! $thrown && str_starts_with($query->sql, 'update "deals"')) {
+                $thrown = true;
+
+                throw new RuntimeException('boom');
+            }
         });
         $state = companyMergeWorldState($this->survivor, $this->loser);
 
         expect(fn () => ($this->merge)())->toThrow(RuntimeException::class, 'boom');
 
-        Deal::flushEventListeners();
         expect(companyMergeWorldState($this->survivor, $this->loser))->toEqual($state);
     });
 });

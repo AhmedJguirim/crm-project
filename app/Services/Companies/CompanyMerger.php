@@ -6,6 +6,7 @@ use App\Enums\MergeSide;
 use App\Enums\SegmentConditionType;
 use App\Exceptions\CompanyMergeRefused;
 use App\Exceptions\UsedInSegmentsException;
+use App\Jobs\ResyncContactSegments;
 use App\Jobs\SyncSegmentMembership;
 use App\Models\Activity;
 use App\Models\Address;
@@ -22,8 +23,8 @@ use Illuminate\Support\Facades\Gate;
 /**
  * Merges a company (the loser) into another company of the same organization (the survivor).
  *
- * The loser's activities and deals are repointed to the survivor one model at a time, so the model events keep the
- * segments right; its contacts are added to the survivor's. Each field takes the value of the side the caller chose, or
+ * The loser's activities and deals are repointed to the survivor with one update per kind (which skips their
+ * observers; the merge queues the moved rows' contact resync itself); its contacts are added to the survivor's. Each field takes the value of the side the caller chose, or
  * else the survivor's, or the loser's when the survivor's is blank. The address the survivor does not keep is
  * soft-deleted. The loser is then soft-deleted with a link to the survivor and a snapshot, and can never be restored
  * (there is no unmerge). A company used in a segment condition can not be the loser.
@@ -272,32 +273,28 @@ class CompanyMerger
     }
 
     /**
-     * Moves the loser's activities and deals to the survivor, one model at a time so the observers run and queue the
-     * segment resync.
+     * Moves the loser's activities and deals to the survivor with one update per kind, which skips the Activity and
+     * Deal observers: their organization check is already met by the locked survivor, and nothing else on those saves
+     * matters when only `company_id` changes. The segment resync of the moved rows' contacts is queued here, once.
      *
      * @return array<string, array<int, int>> The ids moved, by kind, in ascending order.
      */
     private function repointRows(Company $survivor, Company $loser): array
     {
         $organizationId = $survivor->organization_id;
-        $moved = [];
 
-        foreach (['activities', 'deals'] as $kind) {
-            $rows = match ($kind) {
-                'activities' => Activity::forOrganization($organizationId)->where('company_id', $loser->id)->get(),
-                'deals' => Deal::forOrganization($organizationId)->where('company_id', $loser->id)->get(),
-            };
+        $activities = Activity::forOrganization($organizationId)->where('company_id', $loser->id)->orderBy('id')->toBase()->get(['id', 'contact_id']);
+        $deals = Deal::forOrganization($organizationId)->where('company_id', $loser->id)->orderBy('id')->toBase()->get(['id', 'contact_id']);
 
-            foreach ($rows as $row) {
-                $row->company_id = $survivor->id;
-                $row->save();
-            }
+        Activity::forOrganization($organizationId)->where('company_id', $loser->id)->update(['company_id' => $survivor->id]);
+        Deal::forOrganization($organizationId)->where('company_id', $loser->id)->update(['company_id' => $survivor->id]);
 
-            $moved[$kind] = $rows->modelKeys();
-            sort($moved[$kind]);
-        }
+        ResyncContactSegments::dispatchForContacts($organizationId, [...$activities->pluck('contact_id')->all(), ...$deals->pluck('contact_id')->all()]);
 
-        return $moved;
+        return [
+            'activities' => $activities->pluck('id')->map(fn (mixed $id): int => (int) $id)->all(),
+            'deals' => $deals->pluck('id')->map(fn (mixed $id): int => (int) $id)->all(),
+        ];
     }
 
     /**
