@@ -6,30 +6,41 @@ use App\Enums\MergeSide;
 use App\Exceptions\ContactMergeRefused;
 use App\Exceptions\DuplicateCustomFieldValueException;
 use App\Filament\Resources\Contacts\ContactResource;
+use App\Filament\Resources\Contacts\Pages\EditContact;
 use App\Filament\Resources\Contacts\Pages\ListContacts;
 use App\Models\Contact;
 use App\Models\CustomField;
 use App\Services\Contacts\ContactMerger;
+use App\Services\Contacts\PossibleDuplicateContacts;
 use App\Support\NotificationText;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\Select;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * The bulk "Merge" of the contacts list: the admin or owner selects exactly two contacts, picks the one to keep and, for
  * every field where the two differ, the value to keep; `ContactMerger` does the merge. The selection is checked before
  * any record is fetched ("select all" across pages would otherwise load every contact), and every refusal is a plain
  * notification. The form offers only the two contact ids, so the browser never sends a side: it is computed on the server.
+ *
+ * `forDuplicates()` is the same merge from the edit page of a contact: the "Merge" link next to the duplicate warning of the
+ * phone and name fields. The other contact is picked in the modal among the contacts the warning lists, and every id
+ * the browser sends is checked again on the server against that same query.
  *
  * `mergedIntoLink()` is the header button of a merged contact's pages that opens the contact it was merged into.
  */
@@ -98,47 +109,106 @@ class MergeContactsAction
                     return;
                 }
 
-                $survivor = $pair->firstWhere('id', (int) ($data['survivor'] ?? 0));
-                $loser = $pair->firstWhere('id', '!=', $survivor?->id);
+                self::runMerge($pair, $data, $action);
+            })
+            ->deselectRecordsAfterCompletion();
+    }
 
-                if ($survivor === null || $loser === null) {
+    /**
+     * The "Merge" link next to the duplicate warning of the `phone` or `name` field of the contact edit form.
+     *
+     * @param  'phone'|'name'  $field
+     */
+    public static function forDuplicates(string $field): Action
+    {
+        return Action::make('mergeDuplicate')
+            ->authorize('merge')
+            ->label('Merge')
+            ->link()
+            ->icon(Heroicon::OutlinedArrowsPointingIn)
+            ->color('danger')
+            ->modalHeading('Merge 2 contacts')
+            ->modalDescription('Pick the contact to keep. The other one is deleted and can never be restored: its activities, deals, tasks, invoices, tags and companies move to the contact you keep. Unsaved changes on this form are lost: the merge uses the saved values of both contacts. This can\'t be undone.')
+            ->modalSubmitActionLabel('Merge')
+            ->visible(function (?Contact $record, Get $schemaGet, mixed $livewire) use ($field): bool {
+                if (! $livewire instanceof EditContact || $record === null || ! $record->exists || $record->isMerged() || $record->trashed()) {
+                    return false;
+                }
+
+                return self::duplicateCandidates($field, $schemaGet, $record)?->exists() === true;
+            })
+            ->mountUsing(function (Action $action, ?Schema $schema, ?Contact $record, Get $schemaGet) use ($field): void {
+                $other = $record === null ? null : self::candidateOptions(self::duplicateCandidates($field, $schemaGet, $record))->first();
+
+                if ($record === null || $other === null) {
                     self::refuse(self::STALE, $action);
 
                     return;
                 }
 
-                $choices = collect(Arr::dot($data['values'] ?? []))
-                    ->map(fn (mixed $id): MergeSide => (int) $id === $survivor->id ? MergeSide::Survivor : MergeSide::Loser)
-                    ->all();
+                $pair = self::pairOf($record, $other);
+                $defaults = self::form($pair)['defaults'][$pair[0]->id];
 
-                $loserName = $loser->name;
+                $schema?->fill([...$defaults, 'with' => $other->id, 'values' => Arr::undot($defaults['values'])]);
+            })
+            ->schema(function (?Contact $record, Get $schemaGet) use ($field): array {
+                if ($record === null) {
+                    return [];
+                }
 
-                try {
-                    $merged = app(ContactMerger::class)->merge($survivor, $loser, $choices, Auth::user());
-                } catch (ContactMergeRefused $e) {
-                    self::refuse($e->getMessage(), $action);
+                $query = self::duplicateCandidates($field, $schemaGet, $record);
 
-                    return;
-                } catch (DuplicateCustomFieldValueException $e) {
-                    Notification::make()
-                        ->title('Not merged')
-                        ->body(NotificationText::plain("Another contact already has this {$e->fieldName}. Keep the other value for {$e->fieldName}, or change that contact first."))
-                        ->danger()
-                        ->send();
+                return [
+                    Select::make('with')
+                        ->label('Merge with')
+                        ->options(fn (): array => self::candidateOptions($query)->mapWithKeys(fn (Contact $contact): array => [$contact->id => self::candidateLabel($contact)])->all())
+                        ->required()
+                        ->live()
+                        ->afterStateUpdated(function (Set $set, mixed $state) use ($query, $record): void {
+                            $other = self::candidateById($query, $state);
 
-                    $action->deselectRecordsAfterCompletion(false);
-                    $action->halt();
+                            if ($other === null) {
+                                return;
+                            }
+
+                            $pair = self::pairOf($record, $other);
+                            $defaults = self::form($pair)['defaults'][$pair[0]->id];
+
+                            $set('survivor', $defaults['survivor']);
+                            $set('values', Arr::undot($defaults['values']));
+                        }),
+                    Group::make()->schema(function (Get $get) use ($query, $record): array {
+                        $other = self::candidateById($query, $get('with'));
+
+                        return $other === null ? [] : self::fields(self::pairOf($record, $other));
+                    }),
+                ];
+            })
+            ->action(function (Action $action, ?Contact $record, Get $schemaGet, mixed $livewire, array $data) use ($field): void {
+                $live = $record === null ? null : Contact::query()->whereKey($record->id)->first();
+
+                if ($live === null || $live->isMerged()) {
+                    self::refuse(self::STALE, $action);
 
                     return;
                 }
 
-                Notification::make()
-                    ->title('Contacts merged')
-                    ->body(NotificationText::plain("{$loserName} was merged into {$merged->name}."))
-                    ->success()
-                    ->send();
-            })
-            ->deselectRecordsAfterCompletion();
+                $other = self::candidateById(self::duplicateCandidates($field, $schemaGet, $live), $data['with'] ?? null);
+
+                if ($other === null || ! Gate::allows('merge', $other)) {
+                    self::refuse(self::STALE, $action);
+
+                    return;
+                }
+
+                $merged = self::runMerge(self::pairOf($live, $other), $data, $action);
+
+                if ($merged === null) {
+                    return;
+                }
+
+                $livewire->redirect(ContactResource::getUrl('edit', ['record' => $merged]));
+            });
     }
 
     public static function mergedIntoLink(): Action
@@ -154,7 +224,7 @@ class MergeContactsAction
     /**
      * Sends a "Not merged" notification and closes the modal.
      */
-    private static function refuse(string $message, BulkAction $action): void
+    private static function refuse(string $message, Action $action): void
     {
         Notification::make()
             ->title('Not merged')
@@ -163,6 +233,120 @@ class MergeContactsAction
             ->send();
 
         $action->cancel();
+    }
+
+    /**
+     * Merges the pair as the form says: the survivor is the contact picked in `survivor`, every other field takes the
+     * side picked in `values`. A refusal is a plain notification and the result is null; a custom-field clash keeps the modal open.
+     *
+     * @param  Collection<int, Contact>  $pair
+     * @param  array<string, mixed>  $data
+     */
+    private static function runMerge(Collection $pair, array $data, Action $action): ?Contact
+    {
+        $survivor = $pair->firstWhere('id', (int) ($data['survivor'] ?? 0));
+        $loser = $pair->firstWhere('id', '!=', $survivor?->id);
+
+        if ($survivor === null || $loser === null) {
+            self::refuse(self::STALE, $action);
+
+            return null;
+        }
+
+        $choices = collect(Arr::dot($data['values'] ?? []))
+            ->map(fn (mixed $id): MergeSide => (int) $id === $survivor->id ? MergeSide::Survivor : MergeSide::Loser)
+            ->all();
+
+        $loserName = $loser->name;
+
+        try {
+            $merged = app(ContactMerger::class)->merge($survivor, $loser, $choices, Auth::user());
+        } catch (ContactMergeRefused $e) {
+            self::refuse($e->getMessage(), $action);
+
+            return null;
+        } catch (DuplicateCustomFieldValueException $e) {
+            Notification::make()
+                ->title('Not merged')
+                ->body(NotificationText::plain("Another contact already has this {$e->fieldName}. Keep the other value for {$e->fieldName}, or change that contact first."))
+                ->danger()
+                ->send();
+
+            if ($action instanceof BulkAction) {
+                $action->deselectRecordsAfterCompletion(false);
+            }
+
+            $action->halt();
+
+            return null;
+        }
+
+        Notification::make()
+            ->title('Contacts merged')
+            ->body(NotificationText::plain("{$loserName} was merged into {$merged->name}."))
+            ->success()
+            ->send();
+
+        return $merged;
+    }
+
+    /**
+     * The contacts the duplicate warning of the field lists, or null when it shows nothing: the same builders as the warning.
+     *
+     * @param  'phone'|'name'  $field
+     * @return Builder<Contact>|null
+     */
+    private static function duplicateCandidates(string $field, Get $schemaGet, Contact $record): ?Builder
+    {
+        return match ($field) {
+            'phone' => PossibleDuplicateContacts::withSamePhone($schemaGet('phone'), $record),
+            'name' => PossibleDuplicateContacts::withSameNameAndCompany($schemaGet('name'), $schemaGet('companies'), $record),
+            default => null,
+        };
+    }
+
+    /**
+     * The first ten candidates, by name then id.
+     *
+     * @param  Builder<Contact>|null  $query
+     * @return Collection<int, Contact>
+     */
+    private static function candidateOptions(?Builder $query): Collection
+    {
+        if ($query === null) {
+            return new Collection;
+        }
+
+        return (clone $query)->orderBy('name')->orderBy('id')->limit(10)->get();
+    }
+
+    /**
+     * The candidate with this id, or null when the id is not text or a number or is not a candidate.
+     *
+     * @param  Builder<Contact>|null  $query
+     */
+    private static function candidateById(?Builder $query, mixed $id): ?Contact
+    {
+        if ($query === null || (! is_int($id) && ! (is_string($id) && ctype_digit($id) && strlen($id) <= 18))) {
+            return null;
+        }
+
+        return (clone $query)->whereKey((int) $id)->first();
+    }
+
+    /**
+     * @return Collection<int, Contact> Oldest first.
+     */
+    private static function pairOf(Contact $record, Contact $other): Collection
+    {
+        return (new Collection([$record, $other]))
+            ->sortBy(fn (Contact $contact): array => [$contact->created_at?->getTimestamp(), $contact->id])
+            ->values();
+    }
+
+    private static function candidateLabel(Contact $contact): string
+    {
+        return $contact->name.(filled($contact->email) ? ' ('.$contact->email.')' : '');
     }
 
     /**

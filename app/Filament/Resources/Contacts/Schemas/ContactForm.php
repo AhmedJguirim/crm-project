@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Contacts\Schemas;
 use App\Enums\CompanyIndustry;
 use App\Enums\ContactStatus;
 use App\Enums\LeadSource;
+use App\Filament\Actions\MergeContactsAction;
 use App\Filament\Resources\CompanyTypes\Schemas\CompanyTypeForm;
 use App\Filament\Support\AbilityCheck;
 use App\Filament\Support\CustomFields\CustomFieldValuesSection;
@@ -39,7 +40,8 @@ class ContactForm
                     ->hint(fn (Get $get, ?Contact $record): ?string => static::sameNameHint($get, $record))
                     ->hintColor('warning')
                     ->hintIcon(fn (Get $get, ?Contact $record): ?Heroicon => filled(static::sameNameHint($get, $record)) ? Heroicon::ExclamationTriangle : null)
-                    ->hintIconTooltip('Another contact in this organization has the same name and works for one of the same companies. This is only a warning: you can still save.'),
+                    ->hintIconTooltip('Another contact in this organization has the same name and works for one of the same companies. This is only a warning: you can still save.')
+                    ->hintAction(MergeContactsAction::forDuplicates('name')),
 
                 TextInput::make('email')
                     ->nullable()
@@ -62,7 +64,8 @@ class ContactForm
                     ->hint(fn (Get $get, ?Contact $record): ?string => static::samePhoneHint($get, $record))
                     ->hintColor('warning')
                     ->hintIcon(fn (Get $get, ?Contact $record): ?Heroicon => filled(static::samePhoneHint($get, $record)) ? Heroicon::ExclamationTriangle : null)
-                    ->hintIconTooltip('Another contact in this organization has the same phone number. This is only a warning: you can still save.'),
+                    ->hintIconTooltip('Another contact in this organization has the same phone number. This is only a warning: you can still save.')
+                    ->hintAction(MergeContactsAction::forDuplicates('phone')),
 
                 Select::make('lead_source')
                     ->label('Lead Source')
