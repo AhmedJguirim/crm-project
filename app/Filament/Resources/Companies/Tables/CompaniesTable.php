@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Companies\Tables;
 use App\Enums\CompanyIndustry;
 use App\Filament\Actions\AssignOwnerBulkAction;
 use App\Filament\Actions\ExportCompaniesAction;
+use App\Filament\Actions\MergeCompaniesAction;
 use App\Filament\Support\Filters\OptionSelectFilter;
 use App\Filament\Support\Filters\RecordKeySelectFilter;
 use App\Filament\Support\NullsLastSort;
@@ -127,6 +128,7 @@ class CompaniesTable
             ->toolbarActions([
                 BulkActionGroup::make([
                     AssignOwnerBulkAction::make('company', 'Company owner'),
+                    MergeCompaniesAction::forSelection(),
                     ExportCompaniesAction::forSelection(),
                     SegmentUsageGuard::protectBulkDelete(DeleteBulkAction::make()->authorizeIndividualRecords()),
                     RestoreBulkAction::make()->authorizeIndividualRecords(),

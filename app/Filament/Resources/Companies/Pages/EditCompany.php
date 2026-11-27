@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Companies\Pages;
 
 use App\Filament\Actions\LogActivityAction;
+use App\Filament\Actions\MergeCompaniesAction;
 use App\Filament\Resources\Companies\CompanyResource;
 use App\Filament\Resources\Companies\Widgets\CompanyActivityFeed;
 use App\Filament\Support\CustomFields\HandlesDuplicateCustomFieldValues;
@@ -29,6 +30,7 @@ class EditCompany extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            MergeCompaniesAction::mergedIntoLink(),
             LogActivityAction::forCompany(),
             SegmentUsageGuard::protectDelete(DeleteAction::make()),
             RestoreAction::make(),
