@@ -4,6 +4,7 @@ use App\Data\Segments\SegmentConditionData;
 use App\Data\Segments\SegmentRuleData;
 use App\Enums\ContactAttribute;
 use App\Enums\DealStatus;
+use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
 use App\Enums\SegmentConditionType;
 use App\Enums\SegmentOperator;
@@ -26,6 +27,7 @@ use App\Filament\Resources\Deals\Pages\ViewDeal;
 use App\Filament\Resources\Deals\Widgets\DealActivityFeed;
 use App\Filament\Resources\Deals\Widgets\DealDetailsWidget;
 use App\Filament\Resources\Deals\Widgets\DealStageHistoryWidget;
+use App\Filament\Resources\Invoices\Pages\ViewInvoice;
 use App\Filament\Resources\LostReasons\Pages\ManageLostReasons;
 use App\Filament\Resources\PipelineStages\Pages\ManagePipelineStages;
 use App\Filament\Resources\Segments\Pages\ListSegments;
@@ -40,6 +42,8 @@ use App\Models\CompanyType;
 use App\Models\Contact;
 use App\Models\CustomField;
 use App\Models\Deal;
+use App\Models\Invoice;
+use App\Models\InvoiceLine;
 use App\Models\LostReason;
 use App\Models\Organization;
 use App\Models\OrganizationInvite;
@@ -49,6 +53,7 @@ use App\Models\Task;
 use App\Models\User;
 use App\Services\Deals\DealStageMover;
 use App\Services\Deals\DefaultPipeline;
+use App\Services\Invoices\InvoiceLines;
 use Carbon\CarbonImmutable;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\Testing\TestAction;
@@ -161,6 +166,22 @@ describe('record pages', function () {
 
         SecurityPayloads::assertHtmlIsInert(Livewire::test(ViewDeal::class, ['record' => $deal->id])->assertSuccessful()->html(), $payload);
         SecurityPayloads::assertHtmlIsInert(Livewire::test(DealDetailsWidget::class, ['record' => $deal])->html(), $payload);
+    })->with(SecurityPayloads::xss());
+
+    test('an invoice line description typed as markup is shown as text on the invoice page', function (string $payload) {
+        $invoice = Invoice::factory()->create([
+            'organization_id' => $this->org->id,
+            'contact_id' => ($this->contactNamed)('Ann')->id,
+            'status' => InvoiceStatus::Draft,
+            'amount' => '0.00',
+            'amount_paid' => 0,
+        ]);
+        app(InvoiceLines::class)->replace($invoice, [['description' => $payload, 'quantity' => '1', 'unit_price' => '10']]);
+
+        $html = Livewire::test(ViewInvoice::class, ['record' => $invoice->id])->assertSuccessful()->html();
+
+        expect(InvoiceLine::query()->where('description', $payload)->count())->toBe(1);
+        SecurityPayloads::assertHtmlIsInert($html, $payload);
     })->with(SecurityPayloads::xss());
 
     test('a lost reason and note typed as markup are shown as text on the deal page and in the move to lost form', function (string $payload) {

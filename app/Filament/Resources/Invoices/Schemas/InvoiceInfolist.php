@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Invoices\Schemas;
 use App\Enums\Currency;
 use App\Enums\InvoicePaymentKind;
 use App\Models\Invoice;
+use App\Models\InvoiceLine;
 use App\Models\InvoicePayment;
 use App\Support\Tenancy\CurrentOrganization;
 use Filament\Infolists\Components\RepeatableEntry;
@@ -88,6 +89,40 @@ class InvoiceInfolist
                         TextEntry::make('notes')
                             ->placeholder('—')
                             ->columnSpanFull(),
+                    ]),
+
+                Section::make('Lines')
+                    ->schema([
+                        RepeatableEntry::make('lines')
+                            ->hiddenLabel()
+                            ->state(fn (Invoice $record) => $record->displayLines()
+                                ->each(fn (InvoiceLine $line) => $line->setRelation('invoice', $record)))
+                            ->table([
+                                TableColumn::make('Description'),
+                                TableColumn::make('Quantity')->alignEnd(),
+                                TableColumn::make('Unit price')->alignEnd(),
+                                TableColumn::make('Total')->alignEnd(),
+                            ])
+                            ->schema([
+                                TextEntry::make('description'),
+
+                                TextEntry::make('quantity')
+                                    ->state(fn (InvoiceLine $record): string => $record->displayQuantity())
+                                    ->alignEnd(),
+
+                                TextEntry::make('unit_price')
+                                    ->state(fn (InvoiceLine $record): string => $record->invoice->formatMoney($record->unit_price))
+                                    ->alignEnd(),
+
+                                TextEntry::make('line_total')
+                                    ->state(fn (InvoiceLine $record): string => $record->invoice->formatMoney($record->line_total))
+                                    ->alignEnd(),
+                            ]),
+
+                        TextEntry::make('lines_total')
+                            ->label('Total')
+                            ->state(fn (Invoice $record): string => $record->formatMoney($record->amount))
+                            ->weight('bold'),
                     ]),
 
                 Section::make('Payments')
