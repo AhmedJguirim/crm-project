@@ -11,11 +11,14 @@ use App\Models\User;
 use App\Services\Invoices\InvoiceNumbers;
 use Filament\Actions\DeleteAction;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Repeater;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
 beforeEach(function () {
+    Repeater::fake();
+
     $this->travelTo(Carbon::parse('2026-03-10 12:00:00', 'UTC'));
 
     $this->user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
@@ -40,7 +43,7 @@ beforeEach(function () {
 
     $this->createViaPage = function (): string {
         Livewire::test(CreateInvoice::class)
-            ->fillForm(['contact_id' => $this->jane->id, 'amount' => 100])
+            ->fillForm(['contact_id' => $this->jane->id, 'lines' => [invoiceLineState(unitPrice: '100.00')]])
             ->call('create')
             ->assertHasNoFormErrors();
 
@@ -104,7 +107,7 @@ test('a number taken after the form was opened is not reused', function () {
 
     ($this->existing)('INV-2026-001');
 
-    $page->fillForm(['contact_id' => $this->jane->id, 'amount' => 100])
+    $page->fillForm(['contact_id' => $this->jane->id, 'lines' => [invoiceLineState(unitPrice: '100.00')]])
         ->call('create')
         ->assertHasNoFormErrors();
 
@@ -113,7 +116,7 @@ test('a number taken after the form was opened is not reused', function () {
 
 test('the lock is taken before the next number is read', function () {
     $page = Livewire::test(CreateInvoice::class)
-        ->fillForm(['contact_id' => $this->jane->id, 'amount' => 100]);
+        ->fillForm(['contact_id' => $this->jane->id, 'lines' => [invoiceLineState(unitPrice: '100.00')]]);
 
     $queries = [];
     DB::listen(function ($query) use (&$queries) {
@@ -176,7 +179,7 @@ test('the page assigns its own number even when handed one', function () {
 
     $invoice = $method->invoke($page, [
         'contact_id' => $this->jane->id,
-        'amount' => 100,
+        'lines' => [invoiceLineState(unitPrice: '100.00')],
         'currency' => 'USD',
         'issued_at' => '2026-03-10',
         'due_at' => '2026-04-09',

@@ -8,10 +8,13 @@ use App\Models\InvoiceSequence;
 use App\Models\Organization;
 use App\Models\User;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Repeater;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 
 beforeEach(function () {
+    Repeater::fake();
+
     config(['app.debug' => true]);
     $this->travelTo(Carbon::parse('2026-03-10 12:00:00', 'UTC'));
 
@@ -26,7 +29,7 @@ beforeEach(function () {
 test('a forged invoice number on create is ignored', function (string $forged) {
     Livewire::test(CreateInvoice::class)
         ->set('data.invoice_number', $forged)
-        ->fillForm(['contact_id' => $this->jane->id, 'amount' => 100])
+        ->fillForm(['contact_id' => $this->jane->id, 'lines' => [invoiceLineState(unitPrice: '100.00')]])
         ->call('create')
         ->assertHasNoFormErrors();
 
@@ -66,7 +69,7 @@ test('forging another organization sequence does not shift ours', function () {
 
     Livewire::test(CreateInvoice::class)
         ->set('data.invoice_number', 'INV-2026-051')
-        ->fillForm(['contact_id' => $this->jane->id, 'amount' => 100])
+        ->fillForm(['contact_id' => $this->jane->id, 'lines' => [invoiceLineState(unitPrice: '100.00')]])
         ->call('create')
         ->assertHasNoFormErrors();
 
@@ -78,7 +81,7 @@ test('forging another organization sequence does not shift ours', function () {
 test('a forged high invoice number does not push the counter', function () {
     Livewire::test(CreateInvoice::class)
         ->set('data.invoice_number', 'INV-2026-900')
-        ->fillForm(['contact_id' => $this->jane->id, 'amount' => 100])
+        ->fillForm(['contact_id' => $this->jane->id, 'lines' => [invoiceLineState(unitPrice: '100.00')]])
         ->call('create')
         ->assertHasNoFormErrors();
 

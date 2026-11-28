@@ -11,11 +11,14 @@ use App\Models\User;
 use App\Services\Deals\DealStageMover;
 use App\Services\Deals\DefaultPipeline;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Repeater;
 use Illuminate\Support\Carbon;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 beforeEach(function () {
+    Repeater::fake();
+
     $this->user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
     $this->org = $this->user->personalOrganization();
     $this->actingAs($this->user);
@@ -36,7 +39,7 @@ describe('prefilling the form from the query string', function () {
         $this->deal->update(['title' => 'TechCorp Infra Expansion', 'value' => '85000.00']);
     });
 
-    $blank = ['contact_id' => null, 'deal_id' => null, 'amount' => null];
+    $blank = ['contact_id' => null, 'deal_id' => null];
 
     $openWith = fn (array $params): Testable => Livewire::withQueryParams($params)->test(CreateInvoice::class);
 
@@ -46,7 +49,7 @@ describe('prefilling the form from the query string', function () {
             ->assertFormSet([
                 'contact_id' => $this->contact->id,
                 'deal_id' => $this->deal->id,
-                'amount' => '85000.00',
+                'lines.0.unit_price' => '85000.00',
             ]);
     });
 
@@ -86,14 +89,14 @@ describe('prefilling the form from the query string', function () {
         DealStageMover::move($this->deal, DefaultPipeline::stageOfType($this->deal->organization_id, DealStatus::Won));
 
         $openWith(['deal' => (string) $this->deal->id])
-            ->assertFormSet(['deal_id' => $this->deal->id, 'amount' => '85000.00']);
+            ->assertFormSet(['deal_id' => $this->deal->id, 'lines.0.unit_price' => '85000.00']);
     });
 
     test('a deal without a value pre-fills the contact and the deal only', function () use ($openWith) {
         $this->deal->update(['value' => null]);
 
         $openWith(['deal' => (string) $this->deal->id])
-            ->assertFormSet(['contact_id' => $this->contact->id, 'deal_id' => $this->deal->id, 'amount' => null]);
+            ->assertFormSet(['contact_id' => $this->contact->id, 'deal_id' => $this->deal->id, 'lines.0.unit_price' => null]);
     });
 
     test('the deal wins over the contact parameter', function () use ($openWith) {
@@ -192,7 +195,7 @@ describe('prefilling the form from the query string', function () {
             ->assertFormSet([
                 'contact_id' => $this->contact->id,
                 'deal_id' => $this->deal->id,
-                'amount' => '85000.00',
+                'lines.0.unit_price' => '85000.00',
             ]);
     });
 
@@ -211,7 +214,7 @@ test('creating invoice always sets draft status', function () {
         ->fillForm([
             'contact_id' => $this->contact->id,
             'deal_id' => $this->deal->id,
-            'amount' => 5000.00,
+            'lines' => [invoiceLineState(unitPrice: '5000.00')],
             'issued_at' => today()->format('Y-m-d'),
             'due_at' => today()->addDays(30)->format('Y-m-d'),
         ])
@@ -230,7 +233,7 @@ test('creating invoice defaults to Net 30 payment terms', function () {
         ->fillForm([
             'contact_id' => $this->contact->id,
             'deal_id' => $this->deal->id,
-            'amount' => 5000.00,
+            'lines' => [invoiceLineState(unitPrice: '5000.00')],
             'issued_at' => today()->format('Y-m-d'),
             'due_at' => today()->addDays(30)->format('Y-m-d'),
         ])
@@ -243,15 +246,15 @@ test('creating invoice defaults to Net 30 payment terms', function () {
         ->and((float) $invoice->amount_paid)->toBe(0.00);
 });
 
-test('creating invoice requires contact and amount', function () {
+test('creating invoice requires a contact and a complete line', function () {
     Livewire::test(CreateInvoice::class)
         ->fillForm([
             'contact_id' => null,
-            'amount' => null,
+            'lines' => [invoiceLineState(description: '')],
         ])
         ->call('create')
         ->assertHasFormErrors([
             'contact_id' => 'required',
-            'amount' => 'required',
+            'lines.0.description' => 'required',
         ]);
 });

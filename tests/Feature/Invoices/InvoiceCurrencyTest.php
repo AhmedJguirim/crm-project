@@ -12,6 +12,7 @@ use App\Models\Invoice;
 use App\Models\User;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Repeater;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -22,6 +23,8 @@ function invoiceFormComponent(Testable $page, string $name): Field
 }
 
 beforeEach(function () {
+    Repeater::fake();
+
     $this->user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
     $this->org = $this->user->personalOrganization();
     $this->org->update(['currency' => Currency::Eur]);
@@ -41,11 +44,11 @@ beforeEach(function () {
 test('the invoice forms have a currency field and prefix the amounts with the chosen currency', function () {
     $create = Livewire::test(CreateInvoice::class)->assertFormFieldExists('currency')->assertFormSet(['currency' => 'EUR']);
 
-    expect(invoiceFormComponent($create, 'amount')->getPrefixLabel())->toBe('EUR');
+    $create->assertSee('€0.00');
 
     $edit = Livewire::test(EditInvoice::class, ['record' => $this->invoice->id])->assertFormFieldDisabled('currency');
 
-    expect(invoiceFormComponent($edit, 'amount')->getPrefixLabel())->toBe('EUR');
+    $edit->assertSee('€2,000.00');
 
     $payment = Livewire::test(ViewInvoice::class, ['record' => $this->invoice->id])
         ->callAction('recordPayment', data: ['amount' => '1500.01', 'paid_on' => today()->toDateString()])
@@ -65,7 +68,7 @@ test('choosing a deal fills the amount from its value and the invoice is stored 
     Livewire::test(CreateInvoice::class)
         ->fillForm(['contact_id' => $this->contact->id])
         ->set('data.deal_id', $deal->id)
-        ->assertFormSet(['amount' => '750.00'])
+        ->assertFormSet(['lines.0.unit_price' => '750.00'])
         ->call('create')
         ->assertHasNoFormErrors();
 

@@ -23,10 +23,13 @@ use App\Models\Task;
 use App\Models\User;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Repeater;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 
 beforeEach(function () {
+    Repeater::fake();
+
     Carbon::setTestNow('2026-10-09 12:00:00');
 
     $this->alice = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
@@ -54,7 +57,7 @@ test('a forged non-integer id renders, then is refused on save', function (strin
     $component = match ($page) {
         'deal' => Livewire::test(CreateDeal::class)->fillForm(['title' => 'Forged']),
         'task' => Livewire::test(CreateTask::class)->fillForm(['title' => 'Forged', 'contact_id' => $field === 'deal_id' ? $this->jane->id : null]),
-        'invoice' => Livewire::test(CreateInvoice::class)->fillForm(['amount' => 10, 'contact_id' => $field === 'deal_id' ? $this->jane->id : null]),
+        'invoice' => Livewire::test(CreateInvoice::class)->fillForm(['lines' => [invoiceLineState(unitPrice: '10.00')], 'contact_id' => $field === 'deal_id' ? $this->jane->id : null]),
         'contact' => Livewire::test(CreateContact::class)->fillForm(['name' => 'Forged', 'email' => 'forged@example.com']),
         'company' => Livewire::test(CreateCompany::class)->fillForm(['name' => 'Forged Ltd']),
     };

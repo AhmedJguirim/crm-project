@@ -128,7 +128,7 @@ class InvoiceLines
         }
 
         $description = is_string($line['description']) && mb_check_encoding($line['description'], 'UTF-8')
-            ? trim(str_replace("\0", '', $line['description']))
+            ? (string) preg_replace('/^[\s\p{Z}\p{Cc}]+|[\s\p{Z}\p{Cc}]+$/u', '', str_replace("\0", '', $line['description']))
             : '';
 
         if ($description === '') {
@@ -151,7 +151,9 @@ class InvoiceLines
             throw new InvoiceLinesRefused("The unit price of line {$number} must be a number of 0 or more with at most 2 decimals.");
         }
 
-        if ($price > 0 && $quantity > intdiv(self::MAX_CENTS * 100 + 49, $price)) {
+        $total = self::previewLineCents($line['quantity'], $line['unit_price']);
+
+        if ($total === null) {
             throw new InvoiceLinesRefused("The total of line {$number} can't be more than {$max}.");
         }
 
@@ -159,8 +161,47 @@ class InvoiceLines
             'description' => $description,
             'quantity' => $quantity,
             'unit_price' => $price,
-            'total' => intdiv($quantity * $price + 50, 100),
+            'total' => $total,
         ];
+    }
+
+    /**
+     * The total of one line in cents (quantity x unit price rounded half up), or null when either value is not a
+     * decimal string with at most 2 decimals, the quantity is 0 or the total would pass the limit. Display only: it
+     * never writes and never decides what is stored.
+     */
+    public static function previewLineCents(mixed $quantity, mixed $unitPrice): ?int
+    {
+        $quantity = self::hundredths($quantity);
+        $price = self::hundredths($unitPrice);
+
+        if ($quantity === null || $quantity === 0 || $price === null) {
+            return null;
+        }
+
+        if ($price > 0 && $quantity > intdiv(self::MAX_CENTS * 100 + 49, $price)) {
+            return null;
+        }
+
+        return intdiv($quantity * $price + 50, 100);
+    }
+
+    /**
+     * The sum of the line totals of the lines that have one, in cents. Display only.
+     *
+     * @param  array<mixed>  $lines
+     */
+    public static function previewTotalCents(array $lines): int
+    {
+        $total = 0;
+
+        foreach ($lines as $line) {
+            if (is_array($line)) {
+                $total += self::previewLineCents($line['quantity'] ?? null, $line['unit_price'] ?? null) ?? 0;
+            }
+        }
+
+        return $total;
     }
 
     /**

@@ -156,6 +156,8 @@ test('malformed lines are refused and nothing is written', function (array $line
         'no quantity' => [[['description' => 'Work', 'unit_price' => '1']], $shape],
         'blank description' => [[$line(['description' => '   '])], 'Line 1 needs a description.'],
         'array description' => [[$line(['description' => ['x']])], 'Line 1 needs a description.'],
+        'no-break space only' => [[$line(['description' => "\u{00A0}"])], 'Line 1 needs a description.'],
+        'control character only' => [[$line(['description' => "\x01"])], 'Line 1 needs a description.'],
         'null bytes only' => [[$line(['description' => "\0\0"])], 'Line 1 needs a description.'],
         'invalid utf-8 description' => [[$line(['description' => "bad \xC3\x28"])], 'Line 1 needs a description.'],
         '256 characters' => [[$line(['description' => str_repeat('a', 256)])], "The description of line 1 can't be longer than 255 characters."],
@@ -346,4 +348,10 @@ test('the factory builds consistent lines', function () {
 
     expect($lines->pluck('organization_id')->unique()->all())->toBe([$this->org->id])
         ->and($this->invoice->fresh()->amount)->toBe('100.00');
+});
+
+test('a description is trimmed of unicode spaces and control characters', function () {
+    ($this->replaceLines)([['description' => " Work\u{00A0}\x01", 'quantity' => '1', 'unit_price' => '10.00']]);
+
+    expect($this->invoice->lines()->first()->description)->toBe('Work');
 });

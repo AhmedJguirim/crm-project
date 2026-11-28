@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Support\Tenancy\TenantContext;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Repeater;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -24,6 +25,8 @@ function currencySelectFormField(Testable $page, string $name): Field
 }
 
 beforeEach(function () {
+    Repeater::fake();
+
     $this->user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
     $this->org = $this->user->personalOrganization();
     $this->org->update(['currency' => Currency::Tnd]);
@@ -56,7 +59,7 @@ beforeEach(function () {
     $this->draftEur = fn (?string $rate = null): Invoice => ($this->makeInvoice)(['status' => InvoiceStatus::Draft, 'issued_at' => '2026-11-06'], Currency::Eur, $rate);
 
     $this->createWith = fn (array $data) => Livewire::test(CreateInvoice::class)
-        ->fillForm(['contact_id' => $this->contact->id, 'amount' => '1000'] + $data)
+        ->fillForm(['contact_id' => $this->contact->id, 'lines' => [invoiceLineState(unitPrice: '1000.00')]] + $data)
         ->call('create');
 });
 
@@ -71,7 +74,7 @@ test('the create form offers TND, EUR and USD, defaults to the home currency and
 
     $page->assertFormSet(['currency' => 'TND'])->assertFormFieldHidden('exchange_rate');
 
-    expect(currencySelectFormField($page, 'amount')->getPrefixLabel())->toBe('TND');
+    $page->assertSee("TND\u{A0}0.00");
 });
 
 test('an organization in another currency also gets its own currency', function () {
@@ -88,8 +91,9 @@ test('choosing EUR prefills the last issued EUR rate of my organization', functi
         ->assertFormFieldVisible('exchange_rate')
         ->assertFormSet(['exchange_rate' => '3.4']);
 
-    expect(currencySelectFormField($page, 'amount')->getPrefixLabel())->toBe('EUR')
-        ->and(currencySelectFormField($page, 'exchange_rate')->getPrefixLabel())->toBe('1 EUR =')
+    $page->assertSee('€0.00');
+
+    expect(currencySelectFormField($page, 'exchange_rate')->getPrefixLabel())->toBe('1 EUR =')
         ->and(currencySelectFormField($page, 'exchange_rate')->getSuffixLabel())->toBe('TND');
 });
 
@@ -218,7 +222,7 @@ test('forged currency values give a validation error, never a 500', function (mi
     config(['app.debug' => true]);
 
     Livewire::test(CreateInvoice::class)
-        ->fillForm(['contact_id' => $this->contact->id, 'amount' => '100'])
+        ->fillForm(['contact_id' => $this->contact->id, 'lines' => [invoiceLineState(unitPrice: '100.00')]])
         ->set('data.currency', $value)
         ->call('create')
         ->assertHasFormErrors(['currency']);
@@ -234,14 +238,14 @@ test('an array sent to the rate gives no 500', function () {
     config(['app.debug' => true]);
 
     Livewire::test(CreateInvoice::class)
-        ->fillForm(['contact_id' => $this->contact->id, 'amount' => '100', 'currency' => 'EUR'])
+        ->fillForm(['contact_id' => $this->contact->id, 'lines' => [invoiceLineState(unitPrice: '100.00')], 'currency' => 'EUR'])
         ->set('data.exchange_rate', ['3.4'])
         ->call('create');
 
     expect(Invoice::query()->where('contact_id', $this->contact->id)->where('amount', 100)->first()?->exchange_rate)->toBeNull();
 });
 
-test('choosing a deal fills the amount only in the home currency', function () {
+test('choosing a deal fills the first line only in the home currency', function () {
     $deal = Deal::factory()->create([
         'organization_id' => $this->org->id,
         'contact_id' => $this->contact->id,
@@ -252,11 +256,11 @@ test('choosing a deal fills the amount only in the home currency', function () {
     Livewire::test(CreateInvoice::class)
         ->fillForm(['contact_id' => $this->contact->id, 'currency' => 'EUR'])
         ->set('data.deal_id', $deal->id)
-        ->assertFormSet(['amount' => null])
+        ->assertFormSet(['lines.0.unit_price' => null])
         ->fillForm(['currency' => 'TND'])
         ->set('data.deal_id', null)
         ->set('data.deal_id', $deal->id)
-        ->assertFormSet(['amount' => '5000.00']);
+        ->assertFormSet(['lines.0.unit_price' => '5000.00', 'lines.0.description' => $deal->title]);
 });
 
 test('mark as sent on a home-currency draft has no modal', function () {

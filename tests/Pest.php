@@ -241,3 +241,13 @@ function queryCountOf(Closure $callback): int
         DB::flushQueryLog();
     }
 }
+
+/**
+ * One invoice line as the form state holds it.
+ *
+ * @return array{description: string, quantity: string, unit_price: string}
+ */
+function invoiceLineState(string $description = 'Consulting', string $quantity = '1', string $unitPrice = '100.00'): array
+{
+    return ['description' => $description, 'quantity' => $quantity, 'unit_price' => $unitPrice];
+}

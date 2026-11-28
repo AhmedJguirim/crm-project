@@ -11,10 +11,13 @@ use App\Models\InvoicePayment;
 use App\Models\User;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Repeater;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 
 beforeEach(function () {
+    Repeater::fake();
+
     Carbon::setTestNow('2026-02-21 12:00:00');
 
     $this->user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
@@ -104,7 +107,7 @@ test('a partial or paid invoice has its status locked and shows the payments hel
 
     $page = Livewire::test(EditInvoice::class, ['record' => $invoice->id])
         ->assertFormFieldIsDisabled('status')
-        ->assertFormFieldIsDisabled('amount');
+        ->assertFormFieldIsDisabled('lines');
 
     $field = $page->instance()->getSchema('form')->getComponent('status');
     $helper = collect($field->getChildComponents($field::BELOW_CONTENT_SCHEMA_KEY))->map(fn ($component): string => (string) $component->getContent())->implode(' ');
@@ -118,9 +121,9 @@ test('a partial or paid invoice has its status locked and shows the payments hel
         ->and($invoice->amount)->toBe('5600.00');
 })->with([InvoiceStatus::Paid, InvoiceStatus::Partial]);
 
-test('the amount is editable on a draft and locked once the invoice is issued', function () {
+test('the lines are editable on a draft and locked once the invoice is issued', function () {
     $helperOf = function ($page): string {
-        $field = $page->instance()->getSchema('form')->getComponent('amount');
+        $field = $page->instance()->getSchema('form')->getComponent('lines');
 
         return collect($field->getChildSchema($field::BELOW_CONTENT_SCHEMA_KEY)?->getComponents() ?? [])->map(fn ($component): string => (string) $component->getContent())->implode(' ');
     };
@@ -128,36 +131,39 @@ test('the amount is editable on a draft and locked once the invoice is issued', 
     $draft = ($this->makePaymentInvoice)(InvoiceStatus::Draft, '5600.00', 0);
 
     $page = Livewire::test(EditInvoice::class, ['record' => $draft->id])
-        ->assertFormFieldIsEnabled('amount');
+        ->assertFormFieldIsEnabled('lines');
 
     expect($helperOf($page))->toBe('');
 
-    $page->fillForm(['amount' => 6000])->call('save')->assertHasNoFormErrors();
+    $page->fillForm(['lines' => [invoiceLineState('Retainer', '1', '6000.00')]])->call('save')->assertHasNoFormErrors();
 
     expect($draft->refresh()->amount)->toBe('6000.00');
 
     $sent = ($this->makePaymentInvoice)(InvoiceStatus::Sent, '5600.00', 0);
 
     $page = Livewire::test(EditInvoice::class, ['record' => $sent->id])
-        ->assertFormFieldIsDisabled('amount');
+        ->assertFormFieldIsDisabled('lines');
 
-    expect($helperOf($page))->toBe("The amount can't change once the invoice is issued.");
+    expect($helperOf($page))->toBe("The lines can't change once the invoice is issued.");
 
-    $page->fillForm(['amount' => 1])->call('save')->assertHasNoFormErrors();
+    $page->set('data.lines', [invoiceLineState('Forged', '1', '1.00')])->call('save')->assertHasNoFormErrors();
 
-    expect($sent->refresh()->amount)->toBe('5600.00');
+    expect($sent->refresh()->amount)->toBe('5600.00')
+        ->and($sent->lines)->toHaveCount(0);
 });
 
 test('every issued status keeps its amount when the browser forges one', function (InvoiceStatus $status) {
     $invoice = ($this->makePaymentInvoice)($status, '5600.00', 0);
 
     Livewire::test(EditInvoice::class, ['record' => $invoice->id])
-        ->assertFormFieldIsDisabled('amount')
-        ->fillForm(['amount' => 1])
+        ->assertFormFieldIsDisabled('lines')
+        ->set('data.lines', [invoiceLineState('Forged', '1', '1.00')])
+        ->set('data.amount', 1)
         ->call('save')
         ->assertHasNoFormErrors();
 
-    expect($invoice->refresh()->amount)->toBe('5600.00');
+    expect($invoice->refresh()->amount)->toBe('5600.00')
+        ->and($invoice->lines)->toHaveCount(0);
 })->with([InvoiceStatus::Sent, InvoiceStatus::Overdue, InvoiceStatus::Cancelled]);
 
 test('a draft with a recorded payment keeps the payment helper and its amount', function () {
@@ -165,24 +171,24 @@ test('a draft with a recorded payment keeps the payment helper and its amount', 
     InvoicePayment::factory()->create(['invoice_id' => $invoice->id, 'amount' => '100.00']);
 
     $page = Livewire::test(EditInvoice::class, ['record' => $invoice->id])
-        ->assertFormFieldIsDisabled('amount');
+        ->assertFormFieldIsDisabled('lines');
 
-    $field = $page->instance()->getSchema('form')->getComponent('amount');
+    $field = $page->instance()->getSchema('form')->getComponent('lines');
     $helper = collect($field->getChildComponents($field::BELOW_CONTENT_SCHEMA_KEY))->map(fn ($component): string => (string) $component->getContent())->implode(' ');
 
-    expect($helper)->toBe("The amount can't change once a payment is recorded.");
+    expect($helper)->toBe("The lines can't change once a payment is recorded.");
 
-    $page->fillForm(['amount' => 1])->call('save')->assertHasNoFormErrors();
+    $page->set('data.lines', [invoiceLineState('Forged', '1', '1.00')])->set('data.amount', 1)->call('save')->assertHasNoFormErrors();
 
     expect($invoice->refresh()->amount)->toBe('5600.00');
 });
 
-test('an issued invoice moved back to draft has an editable amount after that save', function () {
+test('an issued invoice moved back to draft has editable lines after that save', function () {
     $invoice = ($this->makePaymentInvoice)(InvoiceStatus::Sent, '5600.00', 0);
 
     Livewire::test(EditInvoice::class, ['record' => $invoice->id])
-        ->assertFormFieldIsDisabled('amount')
-        ->fillForm(['status' => InvoiceStatus::Draft->value, 'amount' => 1])
+        ->assertFormFieldIsDisabled('lines')
+        ->fillForm(['status' => InvoiceStatus::Draft->value])
         ->call('save')
         ->assertHasNoFormErrors();
 
@@ -190,8 +196,8 @@ test('an issued invoice moved back to draft has an editable amount after that sa
         ->and($invoice->amount)->toBe('5600.00');
 
     Livewire::test(EditInvoice::class, ['record' => $invoice->id])
-        ->assertFormFieldIsEnabled('amount')
-        ->fillForm(['amount' => 6100])
+        ->assertFormFieldIsEnabled('lines')
+        ->fillForm(['lines' => [invoiceLineState('Retainer', '1', '6100.00')]])
         ->call('save')
         ->assertHasNoFormErrors();
 

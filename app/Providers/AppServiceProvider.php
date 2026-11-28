@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Filament\Http\Responses\LogoutResponse;
 use App\Filament\Support\FileUploadState;
+use App\Filament\Support\RepeaterState;
 use App\Filament\Support\SingleValueFieldState;
 use App\Filament\Support\StateCasts\ScalarDateTimeStateCast;
 use App\Http\Middleware\StartSession;
@@ -134,6 +135,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureLivewireChecksumLog();
         $this->configureSingleValueFormFields();
         $this->configureFileUploads();
+        $this->configureRepeaters();
         $this->configureSecurityLog();
         $this->configureLoginLimits();
         $this->configureUploadRateLimiting();
@@ -316,6 +318,14 @@ class AppServiceProvider extends ServiceProvider
     protected function configureFileUploads(): void
     {
         FileUploadState::register();
+    }
+
+    /**
+     * Every repeater turns a forged state that is not a list into an empty one and logs it.
+     */
+    protected function configureRepeaters(): void
+    {
+        RepeaterState::register();
     }
 
     /**

@@ -9,23 +9,32 @@ use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
 use App\Services\Invoices\InvoiceLedger;
+use App\Services\Invoices\InvoiceLines;
 use App\Services\Invoices\InvoiceNumbers;
 use App\Support\LocalTime;
 use App\Support\MoneyLimit;
 use App\Support\Tenancy\CurrentOrganization;
 use Closure;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Number;
 use Illuminate\Validation\Rule;
 
 class InvoiceForm
 {
+    private const QUANTITY_MESSAGE = 'Enter a quantity above 0 with at most 2 decimals.';
+
+    private const UNIT_PRICE_MESSAGE = 'Enter a unit price of 0 or more with at most 2 decimals.';
+
     private const STATUS_REFUSAL = 'Only the owner, an admin or the person who created this invoice can change its status.';
 
     public static function configure(Schema $schema): Schema
@@ -45,7 +54,6 @@ class InvoiceForm
                     ->live()
                     ->afterStateUpdated(function (Set $set): void {
                         $set('deal_id', null);
-                        $set('amount', null);
                     })
                     ->rules([
                         fn () => Rule::exists(Contact::class, 'id')->where(
@@ -88,9 +96,7 @@ class InvoiceForm
                             return;
                         }
 
-                        if ($deal->value) {
-                            $set('amount', $deal->value);
-                        }
+                        self::fillFirstEmptyLineFromDeal($deal, $get, $set);
                     })
                     ->helperText(fn (Get $get): ?string => $get('contact_id')
                         ? null
@@ -130,19 +136,15 @@ class InvoiceForm
                         $set('exchange_rate', Invoice::latestExchangeRate($currency));
                     }),
 
-                TextInput::make('amount')
-                    ->numeric()
-                    ->required()
-                    ->minValue(0)
-                    ->maxValue(MoneyLimit::MAX)
-                    ->step(0.01)
-                    ->prefix(fn (Get $get): string => self::currencyCode($get('currency')))
-                    ->disabled(fn (?Invoice $record): bool => self::isIssued($record) || ($record?->payments()->exists() ?? false))
-                    ->helperText(fn (?Invoice $record): ?string => match (true) {
-                        self::isIssued($record) => "The amount can't change once the invoice is issued.",
-                        $record?->payments()->exists() ?? false => "The amount can't change once a payment is recorded.",
-                        default => null,
-                    }),
+                TextEntry::make('lines_total')
+                    ->label('Total')
+                    ->state(fn (Get $get, ?Invoice $record): string => self::linesLockReason($record) !== null
+                        ? (string) $record?->formatMoney($record->amount)
+                        : Number::currency(
+                            InvoiceLines::previewTotalCents((array) $get('lines')) / 100,
+                            self::currencyCode($get('currency')),
+                            precision: 2,
+                        )),
 
                 self::exchangeRateField(fn (Get $get): string => '1 '.self::currencyCode($get('currency')).' =')
                     ->visible(fn (Get $get): bool => self::currencyCode($get('currency')) !== self::homeCurrencyCode())
@@ -217,11 +219,108 @@ class InvoiceForm
                     ->required()
                     ->default(fn (): string => LocalTime::now()->addDays(30)->toDateString()),
 
+                Repeater::make('lines')
+                    ->label('Lines')
+                    ->table([
+                        TableColumn::make('Description'),
+                        TableColumn::make('Quantity'),
+                        TableColumn::make('Unit price'),
+                        TableColumn::make('Total'),
+                    ])
+                    ->schema([
+                        TextInput::make('description')
+                            ->hiddenLabel()
+                            ->required()
+                            ->maxLength(255)
+                            ->validationMessages([
+                                'required' => 'Enter a description.',
+                                'max' => "The description can't be longer than 255 characters.",
+                            ]),
+                        TextInput::make('quantity')
+                            ->hiddenLabel()
+                            ->numeric()
+                            ->required()
+                            ->default('1')
+                            ->rules(['gt:0', 'decimal:0,2'])
+                            ->maxValue('99999999.99')
+                            ->live(onBlur: true)
+                            ->validationMessages([
+                                'required' => self::QUANTITY_MESSAGE,
+                                'numeric' => self::QUANTITY_MESSAGE,
+                                'gt' => self::QUANTITY_MESSAGE,
+                                'decimal' => self::QUANTITY_MESSAGE,
+                                'max' => self::QUANTITY_MESSAGE,
+                            ]),
+                        TextInput::make('unit_price')
+                            ->hiddenLabel()
+                            ->numeric()
+                            ->required()
+                            ->minValue(0)
+                            ->maxValue(MoneyLimit::MAX)
+                            ->rules(['decimal:0,2'])
+                            ->prefix(fn (Get $get): string => self::currencyCode($get('../../currency')))
+                            ->live(onBlur: true)
+                            ->validationMessages([
+                                'required' => self::UNIT_PRICE_MESSAGE,
+                                'numeric' => self::UNIT_PRICE_MESSAGE,
+                                'min' => self::UNIT_PRICE_MESSAGE,
+                                'decimal' => self::UNIT_PRICE_MESSAGE,
+                                'max' => "The unit price can't be more than 99,999,999.99.",
+                            ]),
+                        TextEntry::make('line_total')
+                            ->hiddenLabel()
+                            ->state(fn (Get $get): string => ($cents = InvoiceLines::previewLineCents($get('quantity'), $get('unit_price'))) === null
+                                ? '—'
+                                : number_format($cents / 100, 2)),
+                    ])
+                    ->defaultItems(1)
+                    ->minItems(1)
+                    ->maxItems(InvoiceLines::MAX_LINES)
+                    ->validationMessages([
+                        'min' => 'An invoice needs at least one line.',
+                        'max' => 'An invoice can have at most 100 lines.',
+                    ])
+                    ->addActionLabel('Add line')
+                    ->reorderable()
+                    ->reorderableWithDragAndDrop()
+                    ->reorderableWithButtons(false)
+                    ->disabled(fn (?Invoice $record): bool => self::linesLockReason($record) !== null)
+                    ->helperText(fn (?Invoice $record): ?string => self::linesLockReason($record))
+                    ->columnSpanFull(),
+
                 Textarea::make('notes')
                     ->rows(4)
                     ->nullable()
                     ->columnSpanFull(),
             ]);
+    }
+
+    /**
+     * The lines of the form as the service expects them: the values as received, except that a number becomes a
+     * string (a numeric text input hands its state over as an int or a float, `NumberStateCast`; the shortest string of
+     * a validated value is exact). Anything that is not a list of lines gives no lines.
+     *
+     * @return list<mixed>
+     */
+    public static function linesForService(mixed $lines): array
+    {
+        if (! is_array($lines)) {
+            return [];
+        }
+
+        return array_values(array_map(function (mixed $line): mixed {
+            if (! is_array($line)) {
+                return $line;
+            }
+
+            foreach (['quantity', 'unit_price'] as $key) {
+                if (is_int($line[$key] ?? null) || is_float($line[$key] ?? null)) {
+                    $line[$key] = (string) $line[$key];
+                }
+            }
+
+            return $line;
+        }, $lines));
     }
 
     /**
@@ -281,6 +380,47 @@ class InvoiceForm
         }
 
         return self::homeCurrencyCode();
+    }
+
+    /**
+     * Why the lines of the invoice can't change (the same two rules as `InvoiceLines::replace()`), or null when they
+     * can. The stored status and payments decide, never the form state.
+     */
+    private static function linesLockReason(?Invoice $record): ?string
+    {
+        if (self::isIssued($record)) {
+            return "The lines can't change once the invoice is issued.";
+        }
+
+        if (InvoiceLedger::cents($record?->amount_paid) > 0 || ($record?->payments()->exists() ?? false)) {
+            return "The lines can't change once a payment is recorded.";
+        }
+
+        return null;
+    }
+
+    /**
+     * Picking a deal in the home currency fills the first line with the deal title and value, only while that line is
+     * still blank; a typed line is never overwritten.
+     */
+    private static function fillFirstEmptyLineFromDeal(Deal $deal, Get $get, Set $set): void
+    {
+        $lines = (array) $get('lines');
+        $key = array_key_first($lines);
+
+        if ($key === null || ! is_array($lines[$key])) {
+            return;
+        }
+
+        if (filled($lines[$key]['description'] ?? null) || filled($lines[$key]['unit_price'] ?? null)) {
+            return;
+        }
+
+        $set("lines.{$key}.description", $deal->title);
+
+        if ($deal->value) {
+            $set("lines.{$key}.unit_price", $deal->value);
+        }
     }
 
     private static function issuesInvoice(mixed $status): bool

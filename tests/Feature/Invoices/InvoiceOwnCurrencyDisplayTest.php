@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Services\Invoices\InvoiceLedger;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Repeater;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -29,6 +30,8 @@ function ownCurrencyFormField(Testable $page, string $name): Field
 }
 
 beforeEach(function () {
+    Repeater::fake();
+
     $this->user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
     $this->org = $this->user->personalOrganization();
     $this->org->update(['currency' => Currency::Tnd]);
@@ -136,11 +139,11 @@ test('a foreign-currency draft without a rate shows no exchange rate', function 
 test('the edit form and the payment modal prefix the amount with the invoice currency', function () {
     $edit = Livewire::test(EditInvoice::class, ['record' => $this->eurInvoice->id]);
 
-    expect(ownCurrencyFormField($edit, 'amount')->getPrefixLabel())->toBe('EUR');
+    $edit->assertSee('€1,000.00');
 
     $create = Livewire::test(CreateInvoice::class);
 
-    expect(ownCurrencyFormField($create, 'amount')->getPrefixLabel())->toBe('TND');
+    $create->assertSee("TND\u{A0}0.00");
 });
 
 test('the payment and refund refusals name the invoice currency', function (string $action, string $amount, string $message) {

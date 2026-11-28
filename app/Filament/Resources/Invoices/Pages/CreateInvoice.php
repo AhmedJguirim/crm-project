@@ -3,15 +3,22 @@
 namespace App\Filament\Resources\Invoices\Pages;
 
 use App\Enums\InvoiceStatus;
+use App\Exceptions\InvoiceLinesRefused;
 use App\Filament\Resources\Invoices\InvoiceResource;
+use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
+use App\Services\Invoices\InvoiceLines;
 use App\Services\Invoices\InvoiceNumbers;
+use App\Support\NotificationText;
 use App\Support\Tenancy\CurrentOrganization;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Support\Enums\Width;
+use Filament\Support\Exceptions\Halt;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Url;
 
@@ -40,7 +47,9 @@ class CreateInvoice extends CreateRecord
     }
 
     /**
-     * Saves the invoice with the number assigned by the server under a per-organization lock; the form never sends one.
+     * Saves the invoice with the number assigned by the server under a per-organization lock; the form never sends
+     * one. The amount is never taken from the form: the lines are written through `InvoiceLines::replace()`, which
+     * stores their sum, inside the same transaction as the number, so a refusal leaves no invoice and no gap.
      */
     protected function handleRecordCreation(array $data): Model
     {
@@ -48,10 +57,29 @@ class CreateInvoice extends CreateRecord
 
         abort_if($organization === null, 404);
 
-        return InvoiceNumbers::withNextNumber(
-            $organization,
-            fn (string $number): Invoice => parent::handleRecordCreation([...$data, 'invoice_number' => $number]),
-        );
+        $lines = $data['lines'] ?? [];
+        $data = Arr::except($data, ['amount', 'lines']);
+
+        try {
+            return InvoiceNumbers::withNextNumber(
+                $organization,
+                function (string $number) use ($data, $lines): Invoice {
+                    $invoice = parent::handleRecordCreation([...$data, 'invoice_number' => $number, 'amount' => '0.00']);
+
+                    app(InvoiceLines::class)->replace($invoice, InvoiceForm::linesForService($lines));
+
+                    return $invoice;
+                },
+            );
+        } catch (InvoiceLinesRefused $exception) {
+            Notification::make()
+                ->danger()
+                ->title(NotificationText::plain('Invoice not created'))
+                ->body(NotificationText::plain($exception->getMessage()))
+                ->send();
+
+            throw new Halt;
+        }
     }
 
     /**
@@ -84,7 +112,7 @@ class CreateInvoice extends CreateRecord
                 return [
                     'contact_id' => $deal->contact_id,
                     'deal_id' => $deal->id,
-                    'amount' => $deal->value,
+                    'lines' => [['description' => $deal->title, 'quantity' => '1', 'unit_price' => $deal->value]],
                 ];
             }
         }

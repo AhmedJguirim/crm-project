@@ -9,9 +9,12 @@ use App\Models\Invoice;
 use App\Models\InvoicePayment;
 use App\Models\User;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Repeater;
 use Livewire\Livewire;
 
 beforeEach(function () {
+    Repeater::fake();
+
     $this->user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
     $this->org = $this->user->personalOrganization();
     $this->actingAs($this->user);
@@ -30,12 +33,12 @@ test('the invoice form refuses an amount above the column size', function () {
         ->fillForm([
             'contact_id' => $this->contact->id,
             'deal_id' => $this->deal->id,
-            'amount' => 100000000,
+            'lines' => [invoiceLineState(unitPrice: '100000000')],
             'issued_at' => today()->format('Y-m-d'),
             'due_at' => today()->addDays(30)->format('Y-m-d'),
         ])
         ->call('create')
-        ->assertHasFormErrors(['amount' => 'max']);
+        ->assertHasFormErrors(['lines.0.unit_price' => 'max']);
 
     expect(Invoice::query()->count())->toBe(0);
 });
@@ -45,7 +48,7 @@ test('the invoice form accepts the largest amount the column holds', function ()
         ->fillForm([
             'contact_id' => $this->contact->id,
             'deal_id' => $this->deal->id,
-            'amount' => '99999999.99',
+            'lines' => [invoiceLineState(unitPrice: '99999999.99')],
             'issued_at' => today()->format('Y-m-d'),
             'due_at' => today()->addDays(30)->format('Y-m-d'),
         ])

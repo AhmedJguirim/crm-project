@@ -8,10 +8,13 @@ use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\User;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Repeater;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Livewire;
 
 beforeEach(function () {
+    Repeater::fake();
+
     $this->alice = User::factory()->onboardingCompleted()->withPersonalOrganization()->create(['name' => 'Alice Archer']);
     $this->org = $this->alice->personalOrganization();
     $this->actingAs($this->alice);
@@ -37,7 +40,7 @@ test('the invoice page records and shows its creator', function () {
     Livewire::test(CreateInvoice::class)
         ->fillForm([
             'contact_id' => $this->contact->id,
-            'amount' => 500,
+            'lines' => [invoiceLineState(unitPrice: '500.00')],
             'issued_at' => '2026-10-21',
             'due_at' => '2026-11-21',
         ])
@@ -57,7 +60,7 @@ test('a forged creator is ignored', function () {
     Livewire::test(CreateInvoice::class)
         ->fillForm([
             'contact_id' => $this->contact->id,
-            'amount' => 500,
+            'lines' => [invoiceLineState(unitPrice: '500.00')],
             'issued_at' => '2026-10-21',
             'due_at' => '2026-11-21',
         ])
