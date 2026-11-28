@@ -21,6 +21,8 @@ use Filament\Support\Exceptions\Halt;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 
 /**
  * @method Invoice getRecord()
@@ -29,7 +31,18 @@ class EditInvoice extends EditRecord
 {
     protected static string $resource = InvoiceResource::class;
 
+    /**
+     * The status the invoice had when this page last loaded or saved it. Server-owned: a browser update is refused.
+     */
+    #[Locked]
+    public ?string $statusWhenOpened = null;
+
     protected ?InvoiceStatus $statusBeforeSave = null;
+
+    /**
+     * The stored status that was kept because the form still carried an older one the user never changed.
+     */
+    protected ?InvoiceStatus $statusKeptAfterStaleEdit = null;
 
     protected Width|string|null $maxContentWidth = Width::SevenExtraLarge;
 
@@ -95,6 +108,54 @@ class EditInvoice extends EditRecord
     }
 
     /**
+     * Remembers the status the form was filled with, to tell later whether the user changed the status field.
+     */
+    protected function afterFill(): void
+    {
+        $this->statusWhenOpened = $this->getRecord()->status->value;
+    }
+
+    /**
+     * When the form still sends the status it was opened with but the stored status has moved since, the user did not
+     * change the field: the stored status is kept (so a Sent invoice is not turned back into a Draft and a member is
+     * not refused for a field they never touched). A status the user picked is left to the usual rules.
+     */
+    protected function beforeValidate(): void
+    {
+        $submitted = $this->data['status'] ?? null;
+        $submitted = $submitted instanceof InvoiceStatus ? $submitted->value : $submitted;
+        $stored = $this->getRecord()->status;
+
+        if ($this->statusWhenOpened === null || $submitted !== $this->statusWhenOpened || $stored->value === $this->statusWhenOpened) {
+            return;
+        }
+
+        $this->data['status'] = $stored->value;
+        $this->statusKeptAfterStaleEdit = $stored;
+    }
+
+    /**
+     * A save that fails validation leaves the corrected status in the form; it goes back to the status the page was
+     * opened with, so the next save finds the page stale again and warns.
+     */
+    protected function onValidationError(ValidationException $exception): void
+    {
+        parent::onValidationError($exception);
+
+        $this->restoreStatusKeptAfterStaleEdit();
+    }
+
+    private function restoreStatusKeptAfterStaleEdit(): void
+    {
+        if ($this->statusKeptAfterStaleEdit === null) {
+            return;
+        }
+
+        $this->data['status'] = $this->statusWhenOpened;
+        $this->statusKeptAfterStaleEdit = null;
+    }
+
+    /**
      * Remembers the stored status, so that afterSave() can tell a cancellation from an ordinary save.
      */
     protected function beforeSave(): void
@@ -103,9 +164,28 @@ class EditInvoice extends EditRecord
     }
 
     /**
-     * Writes the security log line when this save moved the invoice to Cancelled.
+     * Writes the security log line when this save moved the invoice to Cancelled, tells the user when a stale status
+     * was kept, and moves the baseline to what this save stored.
      */
     protected function afterSave(): void
+    {
+        $this->logCancellation();
+
+        if ($this->statusKeptAfterStaleEdit !== null) {
+            $label = $this->statusKeptAfterStaleEdit->getLabel();
+
+            Notification::make()
+                ->warning()
+                ->title(NotificationText::plain('Status not changed'))
+                ->body(NotificationText::plain("This invoice was marked as {$label} after you opened it, so its status stays {$label}. Your other changes were saved."))
+                ->send();
+        }
+
+        $this->statusWhenOpened = $this->getRecord()->status->value;
+        $this->statusKeptAfterStaleEdit = null;
+    }
+
+    private function logCancellation(): void
     {
         if ($this->statusBeforeSave === null || $this->statusBeforeSave === InvoiceStatus::Cancelled) {
             return;
