@@ -9,6 +9,7 @@ use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\DealStageChange;
 use App\Models\Invoice;
+use App\Models\InvoiceLine;
 use App\Models\Organization;
 use App\Models\Segment;
 use App\Models\Task;
@@ -75,6 +76,7 @@ test('a small run builds the scaled volume in one organization', function () {
             ->and($benchDeals)->toHaveCount(10)
             ->and(Task::query()->where('title', 'like', 'Bench Task %')->count())->toBe(10)
             ->and(Invoice::query()->where('invoice_number', 'like', 'BENCH-%')->count())->toBe(5)
+            ->and(InvoiceLine::query()->whereIn('invoice_id', Invoice::query()->where('invoice_number', 'like', 'BENCH-%')->select('id'))->count())->toBe(5)
             ->and($benchDeals->where('status', DealStatus::Open))->toHaveCount(7)
             ->and($benchDeals->where('status', DealStatus::Won))->toHaveCount(2)
             ->and($benchDeals->where('status', DealStatus::Won)->whereNotNull('won_at'))->toHaveCount(2)
@@ -82,6 +84,14 @@ test('a small run builds the scaled volume in one organization', function () {
             ->and($benchDeals->where('status', DealStatus::Lost)->whereNotNull('lost_at'))->toHaveCount(1)
             ->and(DealStageChange::query()->whereIn('deal_id', $benchDeals->modelKeys())->distinct()->count('deal_id'))->toBe(10)
             ->and(Contact::query()->where('organization_id', '!=', $organization->id)->count())->toBe(0);
+    });
+
+    inBenchOrganization($organization, function (): void {
+        $invoices = Invoice::query()->where('invoice_number', 'like', 'BENCH-%')->with('lines')->get();
+
+        expect($invoices->every(fn (Invoice $invoice): bool => $invoice->lines->count() === 1
+            && $invoice->lines->first()->line_total === $invoice->amount
+            && $invoice->lines->first()->description === "Invoice {$invoice->invoice_number}"))->toBeTrue();
     });
 
     expect(Contact::query()->withoutGlobalScopes()->where('organization_id', $otherOrganization->id)->count())->toBe($otherContacts)

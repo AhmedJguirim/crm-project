@@ -27,6 +27,7 @@ use App\Models\CustomField;
 use App\Models\Deal;
 use App\Models\DealStageChange;
 use App\Models\Invoice;
+use App\Models\InvoiceLine;
 use App\Models\InvoicePayment;
 use App\Models\LostReason;
 use App\Models\Organization;
@@ -921,6 +922,37 @@ test('it consulting seeder adds no invoice or payment twice and gives Globex Dem
         ->and(InvoicePayment::query()->count())->toBe(12)
         ->and(Invoice::query()->forOrganization($globex->id)->count())->toBe(0)
         ->and(InvoicePayment::query()->forOrganization($globex->id)->count())->toBe(0);
+});
+
+test('it consulting seeder gives every demo invoice stored lines that add up to its amount', function () {
+    seedHistoryAt($this);
+
+    $invoices = Invoice::query()->with('lines')->get();
+
+    expect($invoices)->toHaveCount(15)
+        ->and($invoices->filter(fn (Invoice $invoice): bool => $invoice->lines->isEmpty()))->toHaveCount(0)
+        ->and($invoices->filter(fn (Invoice $invoice): bool => number_format($invoice->lines->sum(fn ($line): float => (float) $line->line_total), 2, '.', '') !== $invoice->amount))->toHaveCount(0);
+
+    $lineOf = fn (string $number): array => $invoices->firstWhere('invoice_number', $number)->lines
+        ->map(fn ($line): array => [$line->position, $line->description, $line->quantity, $line->unit_price, $line->line_total])->all();
+
+    expect($lineOf('INV-2026-001'))->toBe([[1, 'TechCorp Infra Expansion', '1.00', '24000.00', '24000.00']])
+        ->and($lineOf('INV-2026-010'))->toBe([[1, 'Invoice INV-2026-010', '1.00', '4500.00', '4500.00']])
+        ->and($lineOf('INV-2026-006'))->toBe([
+            [1, 'Discovery workshop (half day)', '2.00', '1500.00', '3000.00'],
+            [2, 'Workshop summary report', '1.00', '500.00', '500.00'],
+        ])
+        ->and($invoices->firstWhere('invoice_number', 'INV-2026-006')->amount)->toBe('3500.00');
+});
+
+test('it consulting seeder adds no invoice line twice and gives Globex Demo none', function () {
+    $this->seed(ItConsultingSeeder::class);
+    seedHistoryAt($this);
+
+    $globex = Organization::query()->where('slug', 'globex-demo')->sole();
+
+    expect(InvoiceLine::query()->count())->toBe(16)
+        ->and(InvoiceLine::query()->forOrganization($globex->id)->count())->toBe(0);
 });
 
 test('it consulting seeder gives stable stage conversion figures', function () {

@@ -108,7 +108,8 @@ class Invoice extends Model
     /**
      * The lines to show for the invoice: the stored ones, or, for an invoice made before lines existed, one line built
      * from its deal title (or "Invoice N") and its amount (the rule of the edit form and of the backfill). Never save
-     * the synthetic line: lines are only written by `InvoiceLines::replace()`.
+     * the synthetic line: lines are only written by `InvoiceLines` (`replace()`, and `storeSingleLine()` for the
+     * backfill).
      *
      * @return Collection<int, InvoiceLine>
      */

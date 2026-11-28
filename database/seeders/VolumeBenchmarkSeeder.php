@@ -14,6 +14,7 @@ use App\Models\Tag;
 use App\Models\Task;
 use App\Models\User;
 use App\Services\Deals\DefaultPipeline;
+use App\Services\Invoices\InvoiceLines;
 use App\Support\Benchmark\BenchmarkDatabase;
 use App\Support\Tenancy\TenantContext;
 use Closure;
@@ -320,10 +321,14 @@ class VolumeBenchmarkSeeder extends Seeder
     {
         $contacts = count($contactIds);
 
-        $this->createInChunks(Invoice::factory(), $total, fn (int $v): array => [
+        $ids = $this->createInChunks(Invoice::factory(), $total, fn (int $v): array => [
             'organization_id' => $organizationId,
             'invoice_number' => sprintf('BENCH-%05d', $v),
             'contact_id' => $contactIds[($v * 10) % $contacts],
         ]);
+
+        $lines = app(InvoiceLines::class);
+
+        Invoice::query()->whereKey($ids)->orderBy('id')->chunkById(500, fn ($invoices) => $invoices->each(fn (Invoice $invoice): bool => $lines->storeSingleLine($invoice)));
     }
 }

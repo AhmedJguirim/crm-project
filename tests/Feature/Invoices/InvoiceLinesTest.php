@@ -7,6 +7,7 @@ use App\Enums\PaymentMethod;
 use App\Exceptions\InvoiceLinesRefused;
 use App\Filament\Resources\Invoices\Tables\InvoicesTable;
 use App\Models\Contact;
+use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
 use App\Models\InvoicePayment;
@@ -354,4 +355,125 @@ test('a description is trimmed of unicode spaces and control characters', functi
     ($this->replaceLines)([['description' => " Work\u{00A0}\x01", 'quantity' => '1', 'unit_price' => '10.00']]);
 
     expect($this->invoice->lines()->first()->description)->toBe('Work');
+});
+
+dataset('storeSingleLine statuses', [
+    'draft' => [InvoiceStatus::Draft, '0.00'],
+    'sent' => [InvoiceStatus::Sent, '0.00'],
+    'partial' => [InvoiceStatus::Partial, '250.00'],
+    'paid' => [InvoiceStatus::Paid, '1250.50'],
+    'overdue' => [InvoiceStatus::Overdue, '0.00'],
+    'cancelled' => [InvoiceStatus::Cancelled, '0.00'],
+]);
+
+test('storeSingleLine gives an invoice without lines the line displayLines shows, whatever its status', function (InvoiceStatus $status, string $paid) {
+    $deal = Deal::factory()->create(['organization_id' => $this->org->id, 'title' => 'Website Redesign']);
+    $invoice = ($this->makeLinesInvoice)($status, '1250.50', [
+        'invoice_number' => 'INV-2026-0100',
+        'amount_paid' => $paid,
+        'deal_id' => $deal->id,
+        'paid_at' => $status === InvoiceStatus::Paid ? '2026-02-20' : null,
+    ]);
+    $before = DB::table('invoices')->where('id', $invoice->id)->first();
+    $shown = $invoice->displayLines()->map(fn (InvoiceLine $line): array => [$line->description, $line->quantity, $line->unit_price, $line->line_total])->all();
+    Carbon::setTestNow('2026-02-22 09:00:00');
+
+    expect(app(InvoiceLines::class)->storeSingleLine($invoice))->toBeTrue();
+
+    $stored = DB::table('invoice_lines')->where('invoice_id', $invoice->id)->get();
+
+    expect($stored)->toHaveCount(1)
+        ->and($stored->first()->position)->toBe(1)
+        ->and($stored->first()->description)->toBe('Website Redesign')
+        ->and($stored->first()->quantity)->toBe('1.00')
+        ->and($stored->first()->unit_price)->toBe('1250.50')
+        ->and($stored->first()->line_total)->toBe('1250.50')
+        ->and($stored->first()->organization_id)->toBe($invoice->organization_id)
+        ->and(InvoiceLine::query()->where('invoice_id', $invoice->id)->get()->map(fn (InvoiceLine $line): array => [$line->description, $line->quantity, $line->unit_price, $line->line_total])->all())->toBe($shown)
+        ->and(DB::table('invoices')->where('id', $invoice->id)->first())->toEqual($before);
+})->with('storeSingleLine statuses');
+
+test('storeSingleLine names the line after the invoice when there is no deal', function () {
+    $invoice = ($this->makeLinesInvoice)(InvoiceStatus::Sent, '80.00', ['invoice_number' => 'INV-2026-0101']);
+
+    app(InvoiceLines::class)->storeSingleLine($invoice);
+
+    expect($invoice->lines()->sole()->description)->toBe('Invoice INV-2026-0101');
+});
+
+test('storeSingleLine allows a zero amount', function () {
+    $invoice = ($this->makeLinesInvoice)(InvoiceStatus::Sent, '0.00');
+
+    expect(app(InvoiceLines::class)->storeSingleLine($invoice))->toBeTrue();
+
+    $line = $invoice->lines()->sole();
+
+    expect($line->unit_price)->toBe('0.00')->and($line->line_total)->toBe('0.00');
+});
+
+test('storeSingleLine leaves an invoice that has lines alone', function () {
+    $invoice = ($this->makeLinesInvoice)();
+    ($this->replaceLines)([
+        ['description' => 'One', 'quantity' => '1', 'unit_price' => '5.00'],
+        ['description' => 'Two', 'quantity' => '2', 'unit_price' => '3.00'],
+    ], $invoice);
+    $ids = $invoice->lines()->pluck('id')->all();
+
+    expect(app(InvoiceLines::class)->storeSingleLine($invoice))->toBeFalse()
+        ->and($invoice->lines()->pluck('id')->all())->toBe($ids)
+        ->and($invoice->fresh()->amount)->toBe('11.00');
+});
+
+test('storeSingleLine stores nothing the second time', function () {
+    $invoice = ($this->makeLinesInvoice)(InvoiceStatus::Sent);
+    $service = app(InvoiceLines::class);
+
+    expect($service->storeSingleLine($invoice))->toBeTrue()
+        ->and($service->storeSingleLine($invoice))->toBeFalse()
+        ->and($invoice->lines()->count())->toBe(1);
+});
+
+test('storeSingleLine refuses a negative amount with a message, never a database error', function () {
+    $invoice = ($this->makeLinesInvoice)(InvoiceStatus::Sent, '-10.00');
+
+    expect(fn () => app(InvoiceLines::class)->storeSingleLine($invoice))
+        ->toThrow(InvoiceLinesRefused::class, 'The amount is below 0.');
+
+    expect(DB::table('invoice_lines')->where('invoice_id', $invoice->id)->count())->toBe(0);
+});
+
+test('storeSingleLine locks the invoice row', function () {
+    $invoice = ($this->makeLinesInvoice)(InvoiceStatus::Sent);
+    $queries = [];
+    DB::listen(function ($query) use (&$queries): void {
+        $queries[] = $query->sql;
+    });
+
+    app(InvoiceLines::class)->storeSingleLine($invoice);
+
+    expect(collect($queries)->contains(fn (string $sql): bool => str_contains($sql, 'from "invoices"') && str_contains($sql, 'for update')))->toBeTrue();
+});
+
+test('storeSingleLine does not reach an invoice of another organization', function () {
+    $other = Organization::factory()->create();
+    $foreign = Invoice::factory()->create([
+        'organization_id' => $other->id,
+        'contact_id' => Contact::factory()->create(['organization_id' => $other->id])->id,
+        'amount' => '200.00',
+        'amount_paid' => 0,
+        'status' => InvoiceStatus::Sent,
+    ]);
+
+    expect(fn () => app(InvoiceLines::class)->storeSingleLine($foreign))->toThrow(ModelNotFoundException::class);
+
+    expect(DB::table('invoice_lines')->where('invoice_id', $foreign->id)->count())->toBe(0);
+});
+
+test('storeSingleLine refreshes the lines the invoice had loaded', function () {
+    $invoice = ($this->makeLinesInvoice)(InvoiceStatus::Sent, '30.00');
+    expect($invoice->lines)->toHaveCount(0);
+
+    app(InvoiceLines::class)->storeSingleLine($invoice);
+
+    expect($invoice->lines)->toHaveCount(1);
 });

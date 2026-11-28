@@ -64,6 +64,44 @@ class InvoiceLines
     }
 
     /**
+     * Stores the one line `Invoice::displayLines()` shows for an invoice that has none (description = deal title or
+     * "Invoice N", quantity 1, unit price = amount), whatever the status and the payments. The invoice row is locked
+     * and checked again for lines, so a second or a concurrent call stores nothing. The invoice itself is never saved:
+     * its amount stays as it is. Returns whether a line was stored.
+     *
+     * @throws InvoiceLinesRefused when the amount is below 0
+     */
+    public function storeSingleLine(Invoice $invoice): bool
+    {
+        return DB::transaction(function () use ($invoice): bool {
+            $locked = Invoice::query()->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
+
+            if ($locked->lines()->exists()) {
+                return false;
+            }
+
+            $amount = (string) $locked->amount;
+
+            if (str_starts_with($amount, '-')) {
+                throw new InvoiceLinesRefused('The amount is below 0.');
+            }
+
+            $locked->lines()->create([
+                'organization_id' => $locked->organization_id,
+                'position' => 1,
+                'description' => $locked->deal?->title ?? "Invoice {$locked->invoice_number}",
+                'quantity' => '1.00',
+                'unit_price' => $amount,
+                'line_total' => $amount,
+            ]);
+
+            $invoice->unsetRelation('lines');
+
+            return true;
+        });
+    }
+
+    /**
      * @throws InvoiceLinesRefused
      */
     private function refuseWhenLocked(Invoice $invoice): void

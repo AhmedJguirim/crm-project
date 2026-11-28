@@ -41,6 +41,7 @@ use App\Services\Deals\DealCompany;
 use App\Services\Deals\DealStageMover;
 use App\Services\Deals\DefaultPipeline;
 use App\Services\Invoices\InvoiceLedger;
+use App\Services\Invoices\InvoiceLines;
 use App\Support\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Seeder;
@@ -796,6 +797,10 @@ class ItConsultingSeeder extends Seeder
                 ]
             );
 
+            if ($invoice->wasRecentlyCreated) {
+                $this->seedInvoiceLines($invoice);
+            }
+
             if ((float) $invoice->amount_paid > 0 && ! $invoice->payments()->exists()) {
                 InvoicePayment::create([
                     'organization_id' => $org->id,
@@ -957,6 +962,26 @@ class ItConsultingSeeder extends Seeder
     }
 
     /**
+     * The stored lines of a demo invoice just created: the Draft INV-2026-006 gets two lines (their sum is its seeded
+     * amount), every other invoice the single line built from its amount.
+     */
+    private function seedInvoiceLines(Invoice $invoice): void
+    {
+        $lines = app(InvoiceLines::class);
+
+        if ($invoice->invoice_number !== 'INV-2026-006') {
+            $lines->storeSingleLine($invoice);
+
+            return;
+        }
+
+        $lines->replace($invoice, [
+            ['description' => 'Discovery workshop (half day)', 'quantity' => '2.00', 'unit_price' => '1500.00'],
+            ['description' => 'Workshop summary report', 'quantity' => '1.00', 'unit_price' => '500.00'],
+        ]);
+    }
+
+    /**
      * Nine invoices issued over the months before the current one, paid at their own dates through the invoice ledger
      * (one in two instalments, one partial after a deposit, one cancelled and refunded), plus overdue ones for every
      * aging bucket; an invoice that already exists is skipped.
@@ -1008,6 +1033,8 @@ class ItConsultingSeeder extends Seeder
                 'notes' => $notes,
                 'created_by' => $creator->id,
             ]));
+
+            app(InvoiceLines::class)->storeSingleLine($invoice);
 
             foreach ($steps as $step) {
                 Carbon::withTestNow($step[2] ?? $step[1], function () use ($step, $invoice, $ledger, $creator): void {
