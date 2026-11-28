@@ -137,10 +137,12 @@ class InvoiceForm
                     ->maxValue(MoneyLimit::MAX)
                     ->step(0.01)
                     ->prefix(fn (Get $get): string => self::currencyCode($get('currency')))
-                    ->disabled(fn (?Invoice $record): bool => $record?->payments()->exists() ?? false)
-                    ->helperText(fn (?Invoice $record): ?string => $record?->payments()->exists()
-                        ? "The amount can't change once a payment is recorded."
-                        : null),
+                    ->disabled(fn (?Invoice $record): bool => self::isIssued($record) || ($record?->payments()->exists() ?? false))
+                    ->helperText(fn (?Invoice $record): ?string => match (true) {
+                        self::isIssued($record) => "The amount can't change once the invoice is issued.",
+                        $record?->payments()->exists() ?? false => "The amount can't change once a payment is recorded.",
+                        default => null,
+                    }),
 
                 self::exchangeRateField(fn (Get $get): string => '1 '.self::currencyCode($get('currency')).' =')
                     ->visible(fn (Get $get): bool => self::currencyCode($get('currency')) !== self::homeCurrencyCode())

@@ -94,6 +94,16 @@ class Invoice extends Model
         return $this->hasMany(InvoicePayment::class);
     }
 
+    /**
+     * The lines of the invoice in their order (only `App\Services\Invoices\InvoiceLines` writes them).
+     *
+     * @return HasMany<InvoiceLine, $this>
+     */
+    public function lines(): HasMany
+    {
+        return $this->hasMany(InvoiceLine::class)->orderBy('position');
+    }
+
     public function scopePaid(Builder $query): Builder
     {
         return $query

@@ -5,6 +5,7 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
+use App\Models\InvoiceLine;
 use App\Models\InvoicePayment;
 use App\Models\Organization;
 use App\Models\PipelineStage;
@@ -202,11 +203,12 @@ function seedOrganizationRows(Organization $organization): array
     $deal = Deal::factory()->inStage('Won')->create(['organization_id' => $organization->id, 'contact_id' => $contact->id]);
     $invoice = Invoice::factory()->create(['organization_id' => $organization->id, 'contact_id' => $contact->id, 'deal_id' => $deal->id]);
     InvoicePayment::factory()->create(['invoice_id' => $invoice->id]);
+    InvoiceLine::factory()->create(['invoice_id' => $invoice->id]);
     Task::factory()->create(['organization_id' => $organization->id, 'contact_id' => $contact->id]);
     Activity::factory()->create(['organization_id' => $organization->id, 'contact_id' => $contact->id]);
     Segment::factory()->published()->create(['organization_id' => $organization->id]);
 
-    return ['contacts', 'companies', 'deals', 'invoices', 'invoice_payments', 'tasks', 'contact_activities', 'segments', 'pipelines', 'pipeline_stages', 'organization_user'];
+    return ['contacts', 'companies', 'deals', 'invoices', 'invoice_payments', 'invoice_lines', 'tasks', 'contact_activities', 'segments', 'pipelines', 'pipeline_stages', 'organization_user'];
 }
 
 /**
