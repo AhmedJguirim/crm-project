@@ -20,7 +20,7 @@ class InvoicePdfController
         );
 
         return app(TenantContext::class)->run($invoice->organization_id, function () use ($invoice): Response {
-            $invoice->load(['contact', 'deal.pipelineStage', 'organization']);
+            $invoice->load(['contact', 'deal.pipelineStage', 'organization', 'lines']);
 
             $pdf = Pdf::loadView('pdf.invoice', [
                 'invoice' => $invoice,

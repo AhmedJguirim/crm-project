@@ -46,4 +46,12 @@ class InvoiceLine extends Model
     {
         return $this->belongsTo(Invoice::class);
     }
+
+    /**
+     * The quantity for people: grouped thousands and no trailing decimal zeros (`1.00` is `1`, `12345.50` is `12,345.5`).
+     */
+    public function displayQuantity(): string
+    {
+        return rtrim(rtrim(number_format((float) $this->quantity, 2, '.', ','), '0'), '.');
+    }
 }

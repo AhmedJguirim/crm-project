@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Number;
 
 #[ObservedBy([InvoiceObserver::class])]
@@ -102,6 +103,28 @@ class Invoice extends Model
     public function lines(): HasMany
     {
         return $this->hasMany(InvoiceLine::class)->orderBy('position');
+    }
+
+    /**
+     * The lines to show for the invoice: the stored ones, or, for an invoice made before lines existed, one line built
+     * from its deal title (or "Invoice N") and its amount (the rule of the edit form and of the backfill). Never save
+     * the synthetic line: lines are only written by `InvoiceLines::replace()`.
+     *
+     * @return Collection<int, InvoiceLine>
+     */
+    public function displayLines(): Collection
+    {
+        if ($this->lines->isNotEmpty()) {
+            return $this->lines;
+        }
+
+        return new Collection([new InvoiceLine([
+            'position' => 1,
+            'description' => $this->deal?->title ?? "Invoice {$this->invoice_number}",
+            'quantity' => '1.00',
+            'unit_price' => $this->amount,
+            'line_total' => $this->amount,
+        ])]);
     }
 
     public function scopePaid(Builder $query): Builder

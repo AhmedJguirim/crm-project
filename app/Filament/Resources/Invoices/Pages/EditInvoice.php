@@ -8,6 +8,7 @@ use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
 use App\Filament\Resources\Invoices\Tables\InvoicesTable;
 use App\Models\Invoice;
+use App\Models\InvoiceLine;
 use App\Services\Invoices\InvoiceLines;
 use App\Support\NotificationText;
 use App\Support\Security\SecurityLog;
@@ -51,19 +52,11 @@ class EditInvoice extends EditRecord
     {
         $record = $this->getRecord();
 
-        $lines = $record->lines()->get()->map(fn ($line): array => [
+        $lines = $record->displayLines()->map(fn (InvoiceLine $line): array => [
             'description' => $line->description,
             'quantity' => $line->quantity,
             'unit_price' => $line->unit_price,
-        ])->all();
-
-        if ($lines === []) {
-            $lines = [[
-                'description' => $record->deal?->title ?? "Invoice {$record->invoice_number}",
-                'quantity' => '1.00',
-                'unit_price' => $record->amount,
-            ]];
-        }
+        ])->values()->all();
 
         $data['lines'] = $lines;
         unset($data['amount']);

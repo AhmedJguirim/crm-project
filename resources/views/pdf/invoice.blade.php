@@ -160,6 +160,15 @@
             text-align: right;
         }
 
+        .amount-table .num {
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        .amount-table .line-description {
+            overflow-wrap: anywhere;
+        }
+
         .amount-table tfoot td {
             padding: 14px 16px;
             font-weight: 700;
@@ -302,30 +311,34 @@
             <thead>
                 <tr>
                     <th>Description</th>
+                    <th class="num">Qty</th>
+                    <th class="num">Unit Price</th>
                     <th>Amount</th>
                 </tr>
             </thead>
             <tbody>
-                <tr>
-                    <td>
-                        {{ $invoice->deal?->title ?? 'Invoice ' . $invoice->invoice_number }}
-                    </td>
-                    <td>{{ $invoice->formatMoney($invoice->amount) }}</td>
-                </tr>
+                @foreach ($invoice->displayLines() as $line)
+                    <tr>
+                        <td class="line-description">{{ $line->description }}</td>
+                        <td class="num">{{ $line->displayQuantity() }}</td>
+                        <td class="num">{{ $invoice->formatMoney($line->unit_price) }}</td>
+                        <td>{{ $invoice->formatMoney($line->line_total) }}</td>
+                    </tr>
+                @endforeach
             </tbody>
             <tfoot>
                 <tr>
-                    <td>Subtotal</td>
+                    <td colspan="3">Subtotal</td>
                     <td>{{ $invoice->formatMoney($invoice->amount) }}</td>
                 </tr>
                 @if ((float) $invoice->amount_paid > 0)
                     <tr>
-                        <td style="border-top: none; color: #15803d;">Amount Paid</td>
+                        <td colspan="3" style="border-top: none; color: #15803d;">Amount Paid</td>
                         <td style="border-top: none; font-size: 14px; color: #15803d;">- {{ $invoice->formatMoney($invoice->amount_paid) }}</td>
                     </tr>
                 @endif
                 <tr>
-                    <td style="{{ (float) $invoice->amount_paid > 0 ? 'border-top: 2px solid #111827;' : 'border-top: none;' }}">Balance Due</td>
+                    <td colspan="3" style="{{ (float) $invoice->amount_paid > 0 ? 'border-top: 2px solid #111827;' : 'border-top: none;' }}">Balance Due</td>
                     <td style="{{ (float) $invoice->amount_paid > 0 ? 'border-top: 2px solid #111827;' : 'border-top: none;' }}">{{ $invoice->formatMoney((float) $invoice->amount - (float) $invoice->amount_paid) }}</td>
                 </tr>
             </tfoot>
