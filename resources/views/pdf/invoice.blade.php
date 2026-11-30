@@ -11,6 +11,10 @@
             box-sizing: border-box;
         }
 
+        html {
+            margin: 30px 0;
+        }
+
         body {
             font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
             font-size: 13px;
@@ -19,7 +23,7 @@
         }
 
         .invoice-container {
-            padding: 40px 50px;
+            padding: 10px 50px;
         }
 
         /* Header */
