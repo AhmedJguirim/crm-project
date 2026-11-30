@@ -208,3 +208,153 @@ test('100 lines download over several pages', function () {
 
     $this->get(route('invoices.pdf', $invoice))->assertOk()->assertHeader('content-type', 'application/pdf');
 });
+
+/**
+ * @return array<int, array{description: string, quantity: string, unit_price: string, tax_rate: string}>
+ */
+function linesPdfTaxedLines(): array
+{
+    return [
+        ['description' => 'Audit', 'quantity' => '1', 'unit_price' => '100.00', 'tax_rate' => '20'],
+        ['description' => 'Books', 'quantity' => '2', 'unit_price' => '25.00', 'tax_rate' => '5.5'],
+        ['description' => 'Exempt fee', 'quantity' => '1', 'unit_price' => '10.00', 'tax_rate' => '0'],
+    ];
+}
+
+/**
+ * @return array<int, string>
+ */
+function linesPdfFooterLabels(string $html): array
+{
+    preg_match('#<tfoot>(.*?)</tfoot>#s', $html, $foot);
+    preg_match_all('#<tr>\s*<td[^>]*>\s*(.*?)\s*</td>#s', $foot[1] ?? '', $labels);
+
+    return array_map('trim', $labels[1]);
+}
+
+test('a taxed invoice prints the rate per line, the subtotal, one row per rate and the total', function () {
+    $invoice = ($this->makeInvoice)(['invoice_number' => 'INV-2026-010']);
+    app(InvoiceLines::class)->replace($invoice, linesPdfTaxedLines());
+
+    $html = linesPdfHtml($invoice);
+
+    expect(linesPdfHeaders($html))->toBe(['Description', 'Qty', 'Unit Price', 'Tax', 'Amount'])
+        ->and(linesPdfBodyRows($html))->toBe([
+            ['Audit', '1', '$100.00', '20%', '$100.00'],
+            ['Books', '2', '$25.00', '5.5%', '$50.00'],
+            ['Exempt fee', '1', '$10.00', '0%', '$10.00'],
+        ])
+        ->and(linesPdfFooterCell($html, 'Subtotal'))->toBe('$160.00')
+        ->and(linesPdfFooterCell($html, 'Tax 5.5%'))->toBe('$2.75')
+        ->and(linesPdfFooterCell($html, 'Tax 20%'))->toBe('$20.00')
+        ->and(linesPdfFooterCell($html, 'Total'))->toBe('$182.75')
+        ->and(linesPdfFooterCell($html, 'Balance Due'))->toBe('$182.75')
+        ->and($html)->toContain('<td colspan="4">Subtotal</td>')
+        ->and($html)->not->toContain('Tax 0%')
+        ->and($html)->not->toContain('Amount Paid')
+        ->and(linesPdfFooterLabels($html))->toBe(['Subtotal', 'Tax 5.5%', 'Tax 20%', 'Total', 'Balance Due']);
+
+    $this->get(route('invoices.pdf', $invoice))->assertOk()->assertHeader('content-type', 'application/pdf');
+});
+
+test('paid and balance on a taxed invoice are gross', function () {
+    $invoice = ($this->makeInvoice)(['invoice_number' => 'INV-2026-011']);
+    app(InvoiceLines::class)->replace($invoice, linesPdfTaxedLines());
+    $invoice->forceFill(['status' => InvoiceStatus::Sent])->save();
+    app(InvoiceLedger::class)->record($invoice, InvoicePaymentKind::Payment, '82.75', '2026-11-20', PaymentMethod::BankTransfer, null, $this->olga);
+
+    $html = linesPdfHtml($invoice);
+
+    expect(linesPdfFooterCell($html, 'Total'))->toBe('$182.75')
+        ->and(linesPdfFooterCell($html, 'Amount Paid'))->toBe('- $82.75')
+        ->and(linesPdfFooterCell($html, 'Balance Due'))->toBe('$100.00')
+        ->and($html)->toContain('<td colspan="4" style="border-top: none; color: #15803d;">Amount Paid</td>');
+});
+
+test('lines at the same rate give one tax row, rounded per line', function () {
+    $invoice = ($this->makeInvoice)(['invoice_number' => 'INV-2026-012']);
+    app(InvoiceLines::class)->replace($invoice, array_map(
+        fn (string $name): array => ['description' => $name, 'quantity' => '1', 'unit_price' => '0.10', 'tax_rate' => '5.5'],
+        ['A', 'B', 'C'],
+    ));
+
+    $html = linesPdfHtml($invoice);
+
+    expect(linesPdfFooterCell($html, 'Subtotal'))->toBe('$0.30')
+        ->and(linesPdfFooterCell($html, 'Tax 5.5%'))->toBe('$0.03')
+        ->and(linesPdfFooterCell($html, 'Total'))->toBe('$0.33')
+        ->and(array_filter(linesPdfFooterLabels($html), fn (string $label): bool => str_starts_with($label, 'Tax ')))->toHaveCount(1);
+});
+
+test('a rate whose tax rounds to zero still gets its row', function () {
+    $invoice = ($this->makeInvoice)(['invoice_number' => 'INV-2026-013']);
+    app(InvoiceLines::class)->replace($invoice, [['description' => 'Tiny', 'quantity' => '1', 'unit_price' => '0.04', 'tax_rate' => '10']]);
+
+    $html = linesPdfHtml($invoice);
+
+    expect(linesPdfBodyRows($html))->toBe([['Tiny', '1', '$0.04', '10%', '$0.04']])
+        ->and(linesPdfFooterCell($html, 'Tax 10%'))->toBe('$0.00')
+        ->and(linesPdfFooterCell($html, 'Total'))->toBe('$0.04');
+});
+
+test('the invoice currency is used for the tax rows', function () {
+    $invoice = Invoice::factory()->inCurrency(Currency::Eur)->create([
+        'organization_id' => $this->acme->id,
+        'contact_id' => $this->contact->id,
+        'invoice_number' => 'INV-2026-014',
+        'amount' => '0.00',
+        'amount_paid' => 0,
+        'status' => InvoiceStatus::Draft,
+    ]);
+    app(InvoiceLines::class)->replace($invoice, linesPdfTaxedLines());
+
+    $html = linesPdfHtml($invoice);
+
+    expect(linesPdfFooterCell($html, 'Subtotal'))->toBe('€160.00')
+        ->and(linesPdfFooterCell($html, 'Tax 5.5%'))->toBe('€2.75')
+        ->and(linesPdfFooterCell($html, 'Tax 20%'))->toBe('€20.00')
+        ->and(linesPdfFooterCell($html, 'Total'))->toBe('€182.75')
+        ->and($html)->not->toContain('$');
+});
+
+test('an untaxed invoice prints exactly as before', function () {
+    $html = linesPdfHtml($this->invoice);
+
+    expect(linesPdfHeaders($html))->toBe(['Description', 'Qty', 'Unit Price', 'Amount'])
+        ->and($html)->not->toContain('>Tax<')
+        ->and(linesPdfFooterLabels($html))->toBe(['Subtotal', 'Balance Due'])
+        ->and($html)->not->toContain('colspan="4"');
+});
+
+test('the PDF prints the stored taxes, never recomputed ones', function () {
+    $invoice = ($this->makeInvoice)(['invoice_number' => 'INV-2026-015']);
+    app(InvoiceLines::class)->replace($invoice, linesPdfTaxedLines());
+    Invoice::query()->whereKey($invoice->id)->update(['tax_total' => '30.00', 'amount' => '190.00']);
+
+    $html = linesPdfHtml($invoice);
+
+    expect(linesPdfFooterCell($html, 'Subtotal'))->toBe('$160.00')
+        ->and(linesPdfFooterCell($html, 'Total'))->toBe('$190.00')
+        ->and(linesPdfFooterCell($html, 'Tax 20%'))->toBe('$20.00');
+});
+
+test('the tax breakdown groups the stored line taxes by rate and skips rate 0', function () {
+    $invoice = ($this->makeInvoice)(['invoice_number' => 'INV-2026-016']);
+    app(InvoiceLines::class)->replace($invoice, [...linesPdfTaxedLines(), ['description' => 'More', 'quantity' => '1', 'unit_price' => '50.00', 'tax_rate' => '20']]);
+    $invoice = Invoice::query()->with('lines')->findOrFail($invoice->id);
+
+    expect($invoice->taxBreakdown())->toBe([['rate' => '5.5%', 'tax' => '2.75'], ['rate' => '20%', 'tax' => '30.00']])
+        ->and(Invoice::query()->with('lines')->findOrFail($this->invoice->id)->taxBreakdown())->toBe([]);
+});
+
+test('the tax rate is shown for people', function (string $stored, string $shown) {
+    expect((new InvoiceLine(['tax_rate' => $stored]))->displayTaxRate())->toBe($shown);
+})->with([
+    ['20.00', '20%'],
+    ['5.50', '5.5%'],
+    ['0.00', '0%'],
+    ['100.00', '100%'],
+    ['10.00', '10%'],
+    ['12.50', '12.5%'],
+    ['0.01', '0.01%'],
+]);

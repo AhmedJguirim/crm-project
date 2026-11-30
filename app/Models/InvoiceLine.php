@@ -58,4 +58,12 @@ class InvoiceLine extends Model
     {
         return rtrim(rtrim(number_format((float) $this->quantity, 2, '.', ','), '0'), '.');
     }
+
+    /**
+     * The tax rate for people, e.g. 5.5%.
+     */
+    public function displayTaxRate(): string
+    {
+        return rtrim(rtrim(number_format((float) $this->tax_rate, 2, '.', ''), '0'), '.').'%';
+    }
 }

@@ -141,6 +141,34 @@ class Invoice extends Model
         return number_format($cents / 100, 2, '.', '');
     }
 
+    /**
+     * One row per tax rate above 0, from the stored line taxes; empty when no line is taxed.
+     *
+     * @return list<array{rate: string, tax: string}>
+     */
+    public function taxBreakdown(): array
+    {
+        $groups = [];
+
+        foreach ($this->displayLines() as $line) {
+            if ((float) $line->tax_rate <= 0) {
+                continue;
+            }
+
+            $key = number_format((float) $line->tax_rate, 2, '.', '');
+
+            $groups[$key] ??= ['line' => $line, 'cents' => 0];
+            $groups[$key]['cents'] += (int) round((float) $line->line_tax * 100);
+        }
+
+        uksort($groups, fn (string $a, string $b): int => (float) $a <=> (float) $b);
+
+        return array_values(array_map(fn (array $group): array => [
+            'rate' => $group['line']->displayTaxRate(),
+            'tax' => number_format($group['cents'] / 100, 2, '.', ''),
+        ], $groups));
+    }
+
     public function scopePaid(Builder $query): Builder
     {
         return $query

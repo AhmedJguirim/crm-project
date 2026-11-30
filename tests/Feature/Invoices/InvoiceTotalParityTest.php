@@ -6,6 +6,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
 use App\Enums\PaymentMethod;
 use App\Filament\Resources\Invoices\Pages\ListInvoices;
+use App\Filament\Resources\Invoices\Pages\ViewInvoice;
 use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\Organization;
@@ -88,4 +89,31 @@ test('after a payment the PDF balance and the export agree', function () {
         ->and(($this->exportRow)()['amount paid'])->toBe('650.05');
 
     Livewire::test(ListInvoices::class)->assertTableColumnFormattedStateSet('amount', '$3,650.05', $this->invoice);
+});
+
+test('the PDF, the View page, the list and the CSV export agree on a taxed invoice', function () {
+    app(InvoiceLines::class)->replace($this->invoice, [
+        ['description' => 'Audit', 'quantity' => '1', 'unit_price' => '100.00', 'tax_rate' => '20'],
+        ['description' => 'Books', 'quantity' => '2', 'unit_price' => '25.00', 'tax_rate' => '5.5'],
+        ['description' => 'Exempt fee', 'quantity' => '1', 'unit_price' => '10.00', 'tax_rate' => '0'],
+    ]);
+
+    $invoice = Invoice::query()->findOrFail($this->invoice->id);
+    $html = view('pdf.invoice', [
+        'invoice' => $invoice->load(['contact', 'deal.pipelineStage', 'organization', 'lines']),
+        'organization' => $invoice->organization,
+        'logoDataUri' => null,
+    ])->render();
+    preg_match('#<tfoot>(.*?)</tfoot>#s', $html, $foot);
+    $cell = fn (string $label): ?string => preg_match('#<td[^>]*>\s*'.$label.'\s*</td>\s*<td[^>]*>(.*?)</td>#s', $foot[1], $match) ? trim($match[1]) : null;
+
+    expect($cell('Subtotal'))->toBe('$160.00')
+        ->and($cell('Total'))->toBe('$182.75')
+        ->and(($this->exportRow)()['amount'])->toBe('182.75');
+
+    Livewire::test(ListInvoices::class)->assertTableColumnFormattedStateSet('amount', '$182.75', $this->invoice);
+
+    $page = preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags(Livewire::test(ViewInvoice::class, ['record' => $this->invoice->getRouteKey()])->assertSuccessful()->html())));
+
+    expect($page)->toContain('Subtotal $160.00 Tax $22.75 Total $182.75');
 });

@@ -101,6 +101,7 @@ class InvoiceInfolist
                                 TableColumn::make('Description'),
                                 TableColumn::make('Quantity')->alignEnd(),
                                 TableColumn::make('Unit price')->alignEnd(),
+                                TableColumn::make('Tax rate')->alignEnd(),
                                 TableColumn::make('Total')->alignEnd(),
                             ])
                             ->schema([
@@ -114,10 +115,22 @@ class InvoiceInfolist
                                     ->state(fn (InvoiceLine $record): string => $record->invoice->formatMoney($record->unit_price))
                                     ->alignEnd(),
 
+                                TextEntry::make('tax_rate')
+                                    ->state(fn (InvoiceLine $record): string => $record->displayTaxRate())
+                                    ->alignEnd(),
+
                                 TextEntry::make('line_total')
                                     ->state(fn (InvoiceLine $record): string => $record->invoice->formatMoney($record->line_total))
                                     ->alignEnd(),
                             ]),
+
+                        TextEntry::make('lines_subtotal')
+                            ->label('Subtotal')
+                            ->state(fn (Invoice $record): string => $record->formatMoney($record->subtotal())),
+
+                        TextEntry::make('lines_tax')
+                            ->label('Tax')
+                            ->state(fn (Invoice $record): string => $record->formatMoney($record->tax_total)),
 
                         TextEntry::make('lines_total')
                             ->label('Total')

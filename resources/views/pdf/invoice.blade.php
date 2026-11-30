@@ -311,12 +311,19 @@
         </div>
 
         {{-- Amount --}}
+        @php
+            $taxRows = $invoice->taxBreakdown();
+            $labelSpan = $taxRows === [] ? 3 : 4;
+        @endphp
         <table class="amount-table">
             <thead>
                 <tr>
                     <th>Description</th>
                     <th class="num">Qty</th>
                     <th class="num">Unit Price</th>
+                    @if ($taxRows !== [])
+                        <th class="num">Tax</th>
+                    @endif
                     <th>Amount</th>
                 </tr>
             </thead>
@@ -326,23 +333,38 @@
                         <td class="line-description">{{ $line->description }}</td>
                         <td class="num">{{ $line->displayQuantity() }}</td>
                         <td class="num">{{ $invoice->formatMoney($line->unit_price) }}</td>
+                        @if ($taxRows !== [])
+                            <td class="num">{{ $line->displayTaxRate() }}</td>
+                        @endif
                         <td>{{ $invoice->formatMoney($line->line_total) }}</td>
                     </tr>
                 @endforeach
             </tbody>
             <tfoot>
                 <tr>
-                    <td colspan="3">Subtotal</td>
-                    <td>{{ $invoice->formatMoney($invoice->amount) }}</td>
+                    <td colspan="{{ $labelSpan }}">Subtotal</td>
+                    <td>{{ $invoice->formatMoney($taxRows === [] ? $invoice->amount : $invoice->subtotal()) }}</td>
                 </tr>
+                @foreach ($taxRows as $taxRow)
+                    <tr>
+                        <td colspan="{{ $labelSpan }}" style="border-top: none; font-size: 14px;">Tax {{ $taxRow['rate'] }}</td>
+                        <td style="border-top: none; font-size: 14px;">{{ $invoice->formatMoney($taxRow['tax']) }}</td>
+                    </tr>
+                @endforeach
+                @if ($taxRows !== [])
+                    <tr>
+                        <td colspan="{{ $labelSpan }}">Total</td>
+                        <td>{{ $invoice->formatMoney($invoice->amount) }}</td>
+                    </tr>
+                @endif
                 @if ((float) $invoice->amount_paid > 0)
                     <tr>
-                        <td colspan="3" style="border-top: none; color: #15803d;">Amount Paid</td>
+                        <td colspan="{{ $labelSpan }}" style="border-top: none; color: #15803d;">Amount Paid</td>
                         <td style="border-top: none; font-size: 14px; color: #15803d;">- {{ $invoice->formatMoney($invoice->amount_paid) }}</td>
                     </tr>
                 @endif
                 <tr>
-                    <td colspan="3" style="{{ (float) $invoice->amount_paid > 0 ? 'border-top: 2px solid #111827;' : 'border-top: none;' }}">Balance Due</td>
+                    <td colspan="{{ $labelSpan }}" style="{{ (float) $invoice->amount_paid > 0 ? 'border-top: 2px solid #111827;' : 'border-top: none;' }}">Balance Due</td>
                     <td style="{{ (float) $invoice->amount_paid > 0 ? 'border-top: 2px solid #111827;' : 'border-top: none;' }}">{{ $invoice->formatMoney((float) $invoice->amount - (float) $invoice->amount_paid) }}</td>
                 </tr>
             </tfoot>
