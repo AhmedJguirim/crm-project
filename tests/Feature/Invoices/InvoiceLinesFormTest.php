@@ -5,6 +5,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
 use App\Filament\Resources\Invoices\Pages\CreateInvoice;
 use App\Filament\Resources\Invoices\Pages\EditInvoice;
+use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
@@ -103,13 +104,34 @@ test('the total and the line totals follow the typed values', function () {
 
     $page = ($this->createPage)([invoiceLineState('A', '1.5', '33.33'), invoiceLineState('B', '3', '1200')])
         ->assertSee('$3,650.00')
-        ->assertSee('50.00');
+        ->assertSee('50.00')
+        ->assertSee('3,600.00');
 
     $page->fillForm(['currency' => 'EUR'])->assertSee('€3,650.00');
 
     $page->fillForm(['lines' => [invoiceLineState('A', '2', '10'), invoiceLineState('B', 'abc', '5')]])
+        ->assertSee('20.00')
         ->assertSee('€20.00')
         ->assertSee('—');
+});
+
+test('the edit page shows the net total of each stored line', function () {
+    Repeater::fake();
+
+    $invoice = ($this->makeFormInvoice)(InvoiceStatus::Draft, [
+        invoiceLineState('A', '2', '1234.50', '0'),
+        invoiceLineState('B', '3', '7.25', '0'),
+    ]);
+
+    Livewire::test(EditInvoice::class, ['record' => $invoice->id])
+        ->assertSee('2,469.00')
+        ->assertSee('21.75')
+        ->assertSee('$2,490.75');
+});
+
+test('the lines for the service turn ints and floats into strings and keep absent keys absent', function () {
+    expect(InvoiceForm::linesForService([['description' => 'A', 'quantity' => 2, 'unit_price' => 1500.0, 'line_tax' => 5]]))
+        ->toBe([['description' => 'A', 'quantity' => '2', 'unit_price' => '1500']]);
 });
 
 test('the form starts with one empty line of quantity 1', function () {

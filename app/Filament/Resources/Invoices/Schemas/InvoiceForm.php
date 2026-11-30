@@ -278,7 +278,7 @@ class InvoiceForm
                             ]),
                         TextEntry::make('line_total')
                             ->hiddenLabel()
-                            ->state(fn (Get $get): string => ($cents = InvoiceLines::previewLineCents($get('quantity'), $get('unit_price'))) === null
+                            ->state(fn (Get $get): string => ($cents = InvoiceLines::previewLineCents(self::numberAsString($get('quantity')), self::numberAsString($get('unit_price')))) === null
                                 ? '—'
                                 : number_format($cents / 100, 2)),
                     ])
@@ -338,13 +338,22 @@ class InvoiceForm
             $line = array_intersect_key($line, array_flip(['description', 'quantity', 'unit_price', 'tax_rate']));
 
             foreach (['quantity', 'unit_price', 'tax_rate'] as $key) {
-                if (is_int($line[$key] ?? null) || is_float($line[$key] ?? null)) {
-                    $line[$key] = (string) $line[$key];
+                if (array_key_exists($key, $line)) {
+                    $line[$key] = self::numberAsString($line[$key]);
                 }
             }
 
             return $line;
         }, $lines));
+    }
+
+    /**
+     * A numeric text input hands its state over as an int or a float (`NumberStateCast`); the shortest string of a
+     * validated value is exact. Any other value is returned unchanged.
+     */
+    private static function numberAsString(mixed $value): mixed
+    {
+        return is_int($value) || is_float($value) ? (string) $value : $value;
     }
 
     /**
