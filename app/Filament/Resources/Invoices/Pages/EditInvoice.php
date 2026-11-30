@@ -69,6 +69,7 @@ class EditInvoice extends EditRecord
             'description' => $line->description,
             'quantity' => $line->quantity,
             'unit_price' => $line->unit_price,
+            'tax_rate' => $line->tax_rate,
         ])->values()->all();
 
         $data['lines'] = $lines;

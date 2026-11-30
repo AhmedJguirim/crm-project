@@ -239,21 +239,31 @@ class InvoiceLines
     }
 
     /**
-     * The sum of the line totals of the lines that have one, in cents. Display only.
+     * The subtotal, the tax and the total (gross) of the lines of the form in cents, with the same per-line half-up rule
+     * as the stored values: a line without a valid total counts 0, an invalid tax rate counts as 0, a line that is not
+     * an array is skipped. Display only: never writes, never decides what is stored.
      *
      * @param  array<mixed>  $lines
+     * @return array{subtotal: int, tax: int, total: int}
      */
-    public static function previewTotalCents(array $lines): int
+    public static function previewTotals(array $lines): array
     {
-        $total = 0;
+        $subtotal = 0;
+        $tax = 0;
 
         foreach ($lines as $line) {
-            if (is_array($line)) {
-                $total += self::previewLineCents($line['quantity'] ?? null, $line['unit_price'] ?? null) ?? 0;
+            if (! is_array($line)) {
+                continue;
             }
+
+            $net = self::previewLineCents($line['quantity'] ?? null, $line['unit_price'] ?? null) ?? 0;
+            $rate = self::rateHundredths($line['tax_rate'] ?? null) ?? 0;
+
+            $subtotal += $net;
+            $tax += intdiv($net * $rate + 5000, 10000);
         }
 
-        return $total;
+        return ['subtotal' => $subtotal, 'tax' => $tax, 'total' => $subtotal + $tax];
     }
 
     /**

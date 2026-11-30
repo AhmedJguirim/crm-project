@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\Invoices\InvoiceLines;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Repeater;
+use Filament\Notifications\Livewire\Notifications;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 
@@ -29,10 +30,10 @@ afterEach(function () {
     Carbon::setTestNow();
 });
 
-test('a forged tax rate in the create form never reaches the stored line', function () {
+test('a member forging line_tax and line_total in the create form cannot change the stored tax', function () {
     Repeater::fake();
 
-    $forged = [...invoiceLineState('Audit', '1', '100.00'), 'tax_rate' => '20'];
+    $forged = [...invoiceLineState('Audit', '1', '100.00', '20'), 'line_tax' => '99.00', 'line_total' => '1.00'];
 
     Livewire::test(CreateInvoice::class)
         ->fillForm(['contact_id' => $this->contact->id, 'lines' => [$forged]])
@@ -42,13 +43,74 @@ test('a forged tax rate in the create form never reaches the stored line', funct
     $invoice = Invoice::query()->firstOrFail();
     $line = $invoice->lines()->firstOrFail();
 
-    expect($invoice->amount)->toBe('100.00')
-        ->and($invoice->tax_total)->toBe('0.00')
-        ->and($line->tax_rate)->toBe('0.00')
-        ->and($line->line_tax)->toBe('0.00');
+    expect($invoice->amount)->toBe('120.00')
+        ->and($invoice->tax_total)->toBe('20.00')
+        ->and($line->line_total)->toBe('100.00')
+        ->and($line->line_tax)->toBe('20.00');
 });
 
-test('a forged tax rate on the edit form of a draft is ignored', function () {
+test('a forged tax total and amount in the form data are ignored', function () {
+    Repeater::fake();
+
+    Livewire::test(CreateInvoice::class)
+        ->fillForm(['contact_id' => $this->contact->id, 'lines' => [invoiceLineState('Audit', '1', '100.00', '20')]])
+        ->set('data.tax_total', '50.00')
+        ->set('data.amount', '999.00')
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $invoice = Invoice::query()->firstOrFail();
+
+    expect($invoice->tax_total)->toBe('20.00')
+        ->and($invoice->amount)->toBe('120.00');
+});
+
+test('a forged out-of-range rate set straight into the Livewire state is refused', function () {
+    Repeater::fake();
+
+    $page = Livewire::test(CreateInvoice::class)
+        ->fillForm(['contact_id' => $this->contact->id, 'lines' => [invoiceLineState('Audit', '1', '100.00', '20')]])
+        ->set('data.lines.0.tax_rate', '150')
+        ->call('create')
+        ->assertHasFormErrors(['lines.0.tax_rate']);
+
+    expect($page->errors()->get('data.lines.0.tax_rate'))->toBe(['Enter a tax rate from 0 to 100 with at most 2 decimals.'])
+        ->and(Invoice::query()->count())->toBe(0)
+        ->and(InvoiceLine::query()->withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('a forged array rate is refused and nothing is written', function () {
+    Repeater::fake();
+
+    Livewire::test(CreateInvoice::class)
+        ->fillForm(['contact_id' => $this->contact->id, 'lines' => [invoiceLineState('Audit', '1', '100.00', '20')]])
+        ->set('data.lines.0.tax_rate', ['20'])
+        ->call('create')
+        ->assertHasFormErrors(['lines.0.tax_rate']);
+
+    expect(Invoice::query()->count())->toBe(0)
+        ->and(InvoiceLine::query()->withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('a rate that passes the form but not the service is a notification, never a 500', function () {
+    Repeater::fake();
+
+    Livewire::test(CreateInvoice::class)
+        ->fillForm(['contact_id' => $this->contact->id, 'lines' => [invoiceLineState('Audit', '1', '100.00', '-0')]])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $component = new Notifications;
+    $component->mount();
+    $notification = $component->notifications->last();
+
+    expect($notification->getTitle())->toBe('Invoice not created')
+        ->and($notification->getBody())->toBe('The tax rate of line 1 must be a number from 0 to 100 with at most 2 decimals.')
+        ->and(Invoice::query()->count())->toBe(0)
+        ->and(InvoiceLine::query()->withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('forged rates on an issued invoice are ignored', function () {
     Repeater::fake();
 
     $invoice = Invoice::factory()->create([
@@ -61,46 +123,36 @@ test('a forged tax rate on the edit form of a draft is ignored', function () {
         'due_at' => '2026-03-20',
     ]);
     app(InvoiceLines::class)->replace($invoice, [invoiceLineState('Audit', '1', '100.00')]);
+    $invoice->forceFill(['status' => InvoiceStatus::Sent])->save();
 
     Livewire::test(EditInvoice::class, ['record' => $invoice->id])
-        ->fillForm(['lines' => [[...invoiceLineState('Audit', '1', '100.00'), 'tax_rate' => '20', 'line_tax' => '20.00']]])
-        ->call('save')
-        ->assertHasNoFormErrors();
+        ->set('data.lines', [invoiceLineState('X', '1', '1', '50')])
+        ->call('save');
 
     $invoice->refresh();
+    $line = $invoice->lines()->sole();
 
     expect($invoice->amount)->toBe('100.00')
         ->and($invoice->tax_total)->toBe('0.00')
-        ->and($invoice->lines()->first()->tax_rate)->toBe('0.00')
-        ->and($invoice->lines()->first()->line_tax)->toBe('0.00');
+        ->and($line->description)->toBe('Audit')
+        ->and($line->tax_rate)->toBe('0.00')
+        ->and($invoice->lines()->count())->toBe(1);
 });
 
-test('a forged tax total in the form data is ignored', function () {
-    Repeater::fake();
-
-    Livewire::test(CreateInvoice::class)
-        ->fillForm(['contact_id' => $this->contact->id, 'lines' => [invoiceLineState('Audit', '1', '100.00')]])
-        ->set('data.tax_total', '50.00')
-        ->set('data.amount', '999.00')
-        ->call('create')
-        ->assertHasNoFormErrors();
-
-    $invoice = Invoice::query()->firstOrFail();
-
-    expect($invoice->tax_total)->toBe('0.00')
-        ->and($invoice->amount)->toBe('100.00');
-});
-
-test('the service input of the form keeps only the three line keys', function () {
+test('the service input of the form keeps four line keys', function () {
     $lines = InvoiceForm::linesForService([
-        [...invoiceLineState('A', '2', '10.00'), 'tax_rate' => '20', 'line_tax' => '9.99', 'organization_id' => 99, 'invoice_id' => 1],
+        [...invoiceLineState('A', '2', '10.00', '20'), 'line_tax' => '9.99', 'organization_id' => 99, 'invoice_id' => 1],
         'not an array',
         ['description' => 'B', 'quantity' => 1, 'unit_price' => 2.5, 'tax_rate' => 20],
+        ['description' => 'C', 'quantity' => '1', 'unit_price' => '5', 'tax_rate' => 5.5],
+        ['description' => 'D', 'quantity' => '1', 'unit_price' => '5', 'tax_rate' => null],
     ]);
 
     expect($lines)->toBe([
-        ['description' => 'A', 'quantity' => '2', 'unit_price' => '10.00'],
+        ['description' => 'A', 'quantity' => '2', 'unit_price' => '10.00', 'tax_rate' => '20'],
         'not an array',
-        ['description' => 'B', 'quantity' => '1', 'unit_price' => '2.5'],
+        ['description' => 'B', 'quantity' => '1', 'unit_price' => '2.5', 'tax_rate' => '20'],
+        ['description' => 'C', 'quantity' => '1', 'unit_price' => '5', 'tax_rate' => '5.5'],
+        ['description' => 'D', 'quantity' => '1', 'unit_price' => '5', 'tax_rate' => null],
     ])->and(InvoiceLine::query()->withoutGlobalScopes()->count())->toBe(0);
 });

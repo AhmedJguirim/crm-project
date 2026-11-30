@@ -243,11 +243,17 @@ function queryCountOf(Closure $callback): int
 }
 
 /**
- * One invoice line as the form state holds it.
+ * One invoice line as the form state holds it; the tax rate is added only when given.
  *
- * @return array{description: string, quantity: string, unit_price: string}
+ * @return array{description: string, quantity: string, unit_price: string, tax_rate?: string}
  */
-function invoiceLineState(string $description = 'Consulting', string $quantity = '1', string $unitPrice = '100.00'): array
+function invoiceLineState(string $description = 'Consulting', string $quantity = '1', string $unitPrice = '100.00', ?string $taxRate = null): array
 {
-    return ['description' => $description, 'quantity' => $quantity, 'unit_price' => $unitPrice];
+    $line = ['description' => $description, 'quantity' => $quantity, 'unit_price' => $unitPrice];
+
+    if ($taxRate !== null) {
+        $line['tax_rate'] = $taxRate;
+    }
+
+    return $line;
 }

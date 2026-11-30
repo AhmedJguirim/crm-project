@@ -35,6 +35,8 @@ class InvoiceForm
 
     private const UNIT_PRICE_MESSAGE = 'Enter a unit price of 0 or more with at most 2 decimals.';
 
+    private const TAX_RATE_MESSAGE = 'Enter a tax rate from 0 to 100 with at most 2 decimals.';
+
     private const STATUS_REFUSAL = 'Only the owner, an admin or the person who created this invoice can change its status.';
 
     public static function configure(Schema $schema): Schema
@@ -136,16 +138,6 @@ class InvoiceForm
                         $set('exchange_rate', Invoice::latestExchangeRate($currency));
                     }),
 
-                TextEntry::make('lines_total')
-                    ->label('Total')
-                    ->state(fn (Get $get, ?Invoice $record): string => self::linesLockReason($record) !== null
-                        ? (string) $record?->formatMoney($record->amount)
-                        : Number::currency(
-                            InvoiceLines::previewTotalCents((array) $get('lines')) / 100,
-                            self::currencyCode($get('currency')),
-                            precision: 2,
-                        )),
-
                 self::exchangeRateField(fn (Get $get): string => '1 '.self::currencyCode($get('currency')).' =')
                     ->visible(fn (Get $get): bool => self::currencyCode($get('currency')) !== self::homeCurrencyCode())
                     ->required(fn (Get $get): bool => self::issuesInvoice($get('status')))
@@ -225,6 +217,7 @@ class InvoiceForm
                         TableColumn::make('Description'),
                         TableColumn::make('Quantity'),
                         TableColumn::make('Unit price'),
+                        TableColumn::make('Tax rate'),
                         TableColumn::make('Total'),
                     ])
                     ->schema([
@@ -267,6 +260,22 @@ class InvoiceForm
                                 'decimal' => self::UNIT_PRICE_MESSAGE,
                                 'max' => "The unit price can't be more than 99,999,999.99.",
                             ]),
+                        TextInput::make('tax_rate')
+                            ->hiddenLabel()
+                            ->numeric()
+                            ->nullable()
+                            ->default('0')
+                            ->minValue(0)
+                            ->maxValue(100)
+                            ->rules(['decimal:0,2'])
+                            ->suffix('%')
+                            ->live(onBlur: true)
+                            ->validationMessages([
+                                'numeric' => self::TAX_RATE_MESSAGE,
+                                'min' => self::TAX_RATE_MESSAGE,
+                                'max' => self::TAX_RATE_MESSAGE,
+                                'decimal' => self::TAX_RATE_MESSAGE,
+                            ]),
                         TextEntry::make('line_total')
                             ->hiddenLabel()
                             ->state(fn (Get $get): string => ($cents = InvoiceLines::previewLineCents($get('quantity'), $get('unit_price'))) === null
@@ -288,6 +297,18 @@ class InvoiceForm
                     ->helperText(fn (?Invoice $record): ?string => self::linesLockReason($record))
                     ->columnSpanFull(),
 
+                TextEntry::make('lines_subtotal')
+                    ->label('Subtotal')
+                    ->state(fn (Get $get, ?Invoice $record): string => self::totalsLine('subtotal', $get, $record)),
+
+                TextEntry::make('lines_tax')
+                    ->label('Tax')
+                    ->state(fn (Get $get, ?Invoice $record): string => self::totalsLine('tax', $get, $record)),
+
+                TextEntry::make('lines_total')
+                    ->label('Total')
+                    ->state(fn (Get $get, ?Invoice $record): string => self::totalsLine('total', $get, $record)),
+
                 Textarea::make('notes')
                     ->rows(4)
                     ->nullable()
@@ -296,10 +317,10 @@ class InvoiceForm
     }
 
     /**
-     * The lines of the form as the service expects them: only the keys description, quantity and unit_price are kept
-     * (browser state is forged input, so no other key such as a tax rate reaches the service), the values as received,
-     * except that a number becomes a string (a numeric text input hands its state over as an int or a float, `NumberStateCast`; the shortest string of
-     * a validated value is exact). Anything that is not a list of lines gives no lines.
+     * The lines of the form as the service expects them: only the keys description, quantity, unit_price and tax_rate
+     * are kept (browser state is forged input, so no other key such as a line tax reaches the service), the values as
+     * received, except that a number becomes a string (a numeric text input hands its state over as an int or a float,
+     * `NumberStateCast`; the shortest string of a validated value is exact). Anything that is not a list of lines gives no lines.
      *
      * @return list<mixed>
      */
@@ -314,9 +335,9 @@ class InvoiceForm
                 return $line;
             }
 
-            $line = array_intersect_key($line, array_flip(['description', 'quantity', 'unit_price']));
+            $line = array_intersect_key($line, array_flip(['description', 'quantity', 'unit_price', 'tax_rate']));
 
-            foreach (['quantity', 'unit_price'] as $key) {
+            foreach (['quantity', 'unit_price', 'tax_rate'] as $key) {
                 if (is_int($line[$key] ?? null) || is_float($line[$key] ?? null)) {
                     $line[$key] = (string) $line[$key];
                 }
@@ -370,6 +391,27 @@ class InvoiceForm
                 'decimal' => 'The exchange rate can have at most 8 decimal places.',
                 'max' => "The exchange rate can't be more than 9,999,999,999.",
             ]);
+    }
+
+    /**
+     * One money entry of the totals under the lines: the stored value when the lines are locked (issued or paid),
+     * otherwise the preview of the lines typed so far.
+     *
+     * @param  'subtotal'|'tax'|'total'  $part
+     */
+    private static function totalsLine(string $part, Get $get, ?Invoice $record): string
+    {
+        if ($record !== null && self::linesLockReason($record) !== null) {
+            return (string) $record->formatMoney(match ($part) {
+                'subtotal' => $record->subtotal(),
+                'tax' => $record->tax_total,
+                default => $record->amount,
+            });
+        }
+
+        $totals = InvoiceLines::previewTotals(self::linesForService($get('lines')));
+
+        return Number::currency($totals[$part] / 100, self::currencyCode($get('currency')), precision: 2);
     }
 
     private static function currencyCode(mixed $state): string
