@@ -296,8 +296,9 @@ class InvoiceForm
     }
 
     /**
-     * The lines of the form as the service expects them: the values as received, except that a number becomes a
-     * string (a numeric text input hands its state over as an int or a float, `NumberStateCast`; the shortest string of
+     * The lines of the form as the service expects them: only the keys description, quantity and unit_price are kept
+     * (browser state is forged input, so no other key such as a tax rate reaches the service), the values as received,
+     * except that a number becomes a string (a numeric text input hands its state over as an int or a float, `NumberStateCast`; the shortest string of
      * a validated value is exact). Anything that is not a list of lines gives no lines.
      *
      * @return list<mixed>
@@ -312,6 +313,8 @@ class InvoiceForm
             if (! is_array($line)) {
                 return $line;
             }
+
+            $line = array_intersect_key($line, array_flip(['description', 'quantity', 'unit_price']));
 
             foreach (['quantity', 'unit_price'] as $key) {
                 if (is_int($line[$key] ?? null) || is_float($line[$key] ?? null)) {

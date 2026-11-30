@@ -49,6 +49,7 @@ class Invoice extends Model
         return [
             'amount' => 'decimal:2',
             'amount_paid' => 'decimal:2',
+            'tax_total' => 'decimal:2',
             'currency' => Currency::class,
             'exchange_rate' => 'decimal:8',
             'payment_terms' => 'integer',
@@ -125,7 +126,19 @@ class Invoice extends Model
             'quantity' => '1.00',
             'unit_price' => $this->amount,
             'line_total' => $this->amount,
+            'tax_rate' => '0.00',
+            'line_tax' => '0.00',
         ])]);
+    }
+
+    /**
+     * The net amount before tax: `amount` minus `tax_total`, computed in integer cents.
+     */
+    public function subtotal(): string
+    {
+        $cents = (int) round((float) $this->amount * 100) - (int) round((float) $this->tax_total * 100);
+
+        return number_format($cents / 100, 2, '.', '');
     }
 
     public function scopePaid(Builder $query): Builder

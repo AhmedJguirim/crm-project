@@ -10,9 +10,10 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * The only code that writes invoice lines and the total derived from them: the lines of a Draft invoice are replaced as
- * a whole and `invoices.amount` is stored as the sum of the line totals in the same transaction. Money is handled as
- * integer cents (never floats) with one rounding rule: a line total is quantity x unit price rounded half up to the
- * cent.
+ * a whole and `invoices.amount` is stored as the sum of the line totals plus the sum of the line taxes (`tax_total`) in
+ * the same transaction. Money is handled as integer cents (never floats) with one rounding rule: a line total is
+ * quantity x unit price rounded half up to the cent, and the tax of a line is its total x tax rate rounded half up to
+ * the cent, line by line, then summed.
  */
 class InvoiceLines
 {
@@ -25,7 +26,7 @@ class InvoiceLines
      * again on the locked row, so an invoice issued while the change waits is refused. Nothing is written when a rule
      * is broken.
      *
-     * @param  list<array{description: mixed, quantity: mixed, unit_price: mixed}>  $lines
+     * @param  list<array{description: mixed, quantity: mixed, unit_price: mixed, tax_rate?: mixed}>  $lines
      *
      * @throws InvoiceLinesRefused
      */
@@ -41,6 +42,7 @@ class InvoiceLines
             $locked->lines()->delete();
 
             $total = 0;
+            $tax = 0;
 
             foreach ($rows as $index => $row) {
                 $locked->lines()->create([
@@ -50,12 +52,16 @@ class InvoiceLines
                     'quantity' => self::decimal($row['quantity']),
                     'unit_price' => self::decimal($row['unit_price']),
                     'line_total' => self::decimal($row['total']),
+                    'tax_rate' => self::decimal($row['rate']),
+                    'line_tax' => self::decimal($row['tax']),
                 ]);
 
-                $total += $row['total'];
+                $total += $row['total'] + $row['tax'];
+                $tax += $row['tax'];
             }
 
             $locked->amount = self::decimal($total);
+            $locked->tax_total = self::decimal($tax);
             $locked->save();
 
             $invoice->setRawAttributes($locked->getAttributes(), true);
@@ -117,7 +123,7 @@ class InvoiceLines
 
     /**
      * @param  array<mixed>  $lines
-     * @return list<array{description: string, quantity: int, unit_price: int, total: int}>
+     * @return list<array{description: string, quantity: int, unit_price: int, total: int, rate: int, tax: int}>
      *
      * @throws InvoiceLinesRefused
      */
@@ -140,7 +146,7 @@ class InvoiceLines
             $number++;
 
             $row = $this->computeRow($line, $number, $max);
-            $sum += $row['total'];
+            $sum += $row['total'] + $row['tax'];
             $rows[] = $row;
         }
 
@@ -152,7 +158,7 @@ class InvoiceLines
     }
 
     /**
-     * @return array{description: string, quantity: int, unit_price: int, total: int}
+     * @return array{description: string, quantity: int, unit_price: int, total: int, rate: int, tax: int}
      *
      * @throws InvoiceLinesRefused
      */
@@ -195,11 +201,19 @@ class InvoiceLines
             throw new InvoiceLinesRefused("The total of line {$number} can't be more than {$max}.");
         }
 
+        $rate = self::rateHundredths($line['tax_rate'] ?? null);
+
+        if ($rate === null) {
+            throw new InvoiceLinesRefused("The tax rate of line {$number} must be a number from 0 to 100 with at most 2 decimals.");
+        }
+
         return [
             'description' => $description,
             'quantity' => $quantity,
             'unit_price' => $price,
             'total' => $total,
+            'rate' => $rate,
+            'tax' => intdiv($total * $rate + 5000, 10000),
         ];
     }
 
@@ -255,6 +269,26 @@ class InvoiceLines
         [$whole, $fraction] = array_pad(explode('.', $value), 2, '');
 
         return (int) $whole * 100 + (int) str_pad($fraction, 2, '0');
+    }
+
+    /**
+     * A tax rate as integer hundredths of a percent: absent or null is 0, otherwise a decimal string with at most 3
+     * integer digits and 2 decimals that is not above 100.00; null for anything else.
+     */
+    private static function rateHundredths(mixed $value): ?int
+    {
+        if ($value === null) {
+            return 0;
+        }
+
+        if (! is_string($value) || preg_match('/^\d{1,3}(?:\.\d{1,2})?\z/', $value) !== 1) {
+            return null;
+        }
+
+        [$whole, $fraction] = array_pad(explode('.', $value), 2, '');
+        $hundredths = (int) $whole * 100 + (int) str_pad($fraction, 2, '0');
+
+        return $hundredths <= 10000 ? $hundredths : null;
     }
 
     private static function decimal(int $hundredths): string

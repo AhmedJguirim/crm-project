@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * One line of an invoice: a description, a quantity, a unit price and the line total derived from them. Lines are only
+ * One line of an invoice: a description, a quantity, a unit price, the line total derived from them, a tax rate and the tax of the line. Lines are only
  * written through `App\Services\Invoices\InvoiceLines`, which also stores the invoice amount.
  */
 class InvoiceLine extends Model
@@ -27,6 +27,8 @@ class InvoiceLine extends Model
         'quantity',
         'unit_price',
         'line_total',
+        'tax_rate',
+        'line_tax',
     ];
 
     protected function casts(): array
@@ -36,6 +38,8 @@ class InvoiceLine extends Model
             'quantity' => 'decimal:2',
             'unit_price' => 'decimal:2',
             'line_total' => 'decimal:2',
+            'tax_rate' => 'decimal:2',
+            'line_tax' => 'decimal:2',
         ];
     }
 
