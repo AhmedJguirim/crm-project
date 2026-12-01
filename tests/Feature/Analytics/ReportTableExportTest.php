@@ -106,7 +106,7 @@ test('revenue by client is exported as xlsx for this month', function () {
     $component->assertFileDownloaded('revenue-by-client-2026-10-01-to-2026-10-31.xlsx', contentType: REPORT_EXPORT_XLSX);
 
     expect(($this->exportRows)($component, 'xlsx'))->toEqual([
-        ['Client', 'Type', 'Collected (USD)', 'Share', 'Outstanding (USD)'],
+        ['Client', 'Type', 'Collected net of tax (USD)', 'Share', 'Outstanding tax incl. (USD)'],
         ['Northwind', 'Company', 6000, '41%', 3000],
         ['Umbrella (deleted)', 'Company', 4000, '28%', 0],
         ['Ivan Ivanov', 'Contact', 2500, '17%', 2500],

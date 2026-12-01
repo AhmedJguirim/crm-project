@@ -175,6 +175,32 @@ final class DashboardKpis
      */
     public static function cashCollectedByPeriod(array $periods, ?int $ownerId): array
     {
+        return self::ledgerSumByPeriod($periods, $ownerId, 'invoice_payments.amount');
+    }
+
+    /**
+     * Per period, payments minus refunds of the invoice ledger dated in it, net of tax (each payment counts its share
+     * before tax), optionally for the invoices one user created. The amounts are in the home currency, each invoice at
+     * its frozen exchange rate.
+     *
+     * @param  list<ReportPeriod>  $periods
+     * @return list<float>
+     */
+    public static function revenueCollectedByPeriod(array $periods, ?int $ownerId): array
+    {
+        return self::ledgerSumByPeriod($periods, $ownerId, HomeAmount::PAYMENT_NET_OF_TAX);
+    }
+
+    /**
+     * Per period, payments minus refunds of the invoice ledger dated in it, each payment counted as the given amount
+     * expression, in the home currency.
+     *
+     * @param  list<ReportPeriod>  $periods
+     * @param  string  $paymentAmountExpression  one of the HomeAmount payment expressions
+     * @return list<float>
+     */
+    private static function ledgerSumByPeriod(array $periods, ?int $ownerId, string $paymentAmountExpression): array
+    {
         $rows = self::rowsByPeriod($periods, fn (ReportPeriod $period, int $index): Builder => InvoicePayment::query()
             ->join('invoices', fn (JoinClause $join) => $join
                 ->on('invoices.id', '=', 'invoice_payments.invoice_id')
@@ -182,13 +208,13 @@ final class DashboardKpis
             ->when($ownerId !== null, fn (Builder $query): Builder => $query->where('invoices.created_by', $ownerId))
             ->whereBetween('invoice_payments.paid_on', $period->dates())
             ->selectRaw(
-                'COALESCE(SUM(CASE WHEN invoice_payments.kind = ? THEN 1 ELSE -1 END * '.HomeAmount::sql('invoice_payments.amount').'), 0) AS cash_collected, '.
+                'COALESCE(SUM(CASE WHEN invoice_payments.kind = ? THEN 1 ELSE -1 END * '.HomeAmount::sql($paymentAmountExpression).'), 0) AS ledger_sum, '.
                 'CAST(? AS integer) AS period_index',
                 [InvoicePaymentKind::Payment->value, HomeAmount::binding(), $index],
             ));
 
         return array_map(
-            fn (int $index): float => (float) ($rows[$index]?->getAttribute('cash_collected') ?? 0),
+            fn (int $index): float => (float) ($rows[$index]?->getAttribute('ledger_sum') ?? 0),
             array_keys($periods),
         );
     }

@@ -12,6 +12,11 @@ use InvalidArgumentException;
 final class HomeAmount
 {
     /**
+     * A payment's share before tax: the payment times the invoice's subtotal over its total, rounded to cents in the invoice currency.
+     */
+    public const PAYMENT_NET_OF_TAX = 'CASE WHEN invoices.tax_total = 0 OR invoices.amount = 0 THEN invoice_payments.amount ELSE ROUND(invoice_payments.amount * (invoices.amount - invoices.tax_total) / invoices.amount, 2) END';
+
+    /**
      * The amount expressions a conversion accepts.
      */
     private const AMOUNT_EXPRESSIONS = [
@@ -19,6 +24,7 @@ final class HomeAmount
         'invoices.amount_paid',
         'invoices.amount - invoices.amount_paid',
         'invoice_payments.amount',
+        self::PAYMENT_NET_OF_TAX,
     ];
 
     /**

@@ -18,8 +18,9 @@ use Illuminate\Support\Collection;
 /**
  * The money collected per client in a period, and what each client still owes today.
  *
- * Collected is the net invoice ledger dated in the period (payments minus refunds, every invoice status, the rule of
- * the "Cash Collected" KPI). Outstanding is the unpaid balance of the Sent, Partial and Overdue invoices as of today.
+ * Collected is the net invoice ledger dated in the period (payments minus refunds, every invoice status), net of tax:
+ * each payment counts its share before tax. Outstanding is the unpaid balance of the Sent, Partial and Overdue
+ * invoices as of today, tax included.
  * An invoice counts for the company of its deal; without a deal company, for its contact's company when the contact
  * has exactly one live company; otherwise for the contact itself. Soft-deleted companies and contacts keep their row,
  * labelled "(deleted)". The owner filter is the invoice creator. Every amount is in the home currency, each invoice at its frozen exchange rate.
@@ -47,7 +48,7 @@ final class RevenueByClient
             ->groupBy('invoices.contact_id', 'invoices.deal_id')
             ->select(['invoices.contact_id', 'invoices.deal_id'])
             ->selectRaw(
-                'SUM(CASE WHEN invoice_payments.kind = ? THEN 1 ELSE -1 END * '.HomeAmount::sql('invoice_payments.amount').') AS collected',
+                'SUM(CASE WHEN invoice_payments.kind = ? THEN 1 ELSE -1 END * '.HomeAmount::sql(HomeAmount::PAYMENT_NET_OF_TAX).') AS collected',
                 [InvoicePaymentKind::Payment->value, HomeAmount::binding()],
             )
             ->toBase()

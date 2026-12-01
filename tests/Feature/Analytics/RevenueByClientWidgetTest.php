@@ -19,9 +19,10 @@ beforeEach(function () {
 test('the widget renders the table', function () {
     Livewire::test(RevenueByClientWidget::class, ['pageFilters' => null])
         ->assertSee('Revenue by client')
-        ->assertSee('Top client: Northwind, 41% of the money collected this month.')
+        ->assertSee('Top client: Northwind, 41% of the revenue collected this month.')
         ->assertSee("An invoice counts for the company of its deal, else for its contact's company when the contact has exactly one, else for the contact.")
-        ->assertSee(['Client', 'Collected', 'Share', 'Outstanding'])
+        ->assertSee(['Client', 'Collected (net of tax)', 'Share', 'Outstanding (tax incl.)'])
+        ->assertSee('Revenue collected this month, net of tax (payments minus refunds, without the tax they include), and the balance still owed today, tax included, by client.')
         ->assertSeeHtmlInOrder(['Northwind', 'Umbrella (deleted)', 'Ivan Ivanov', 'Zoe Zimmer', 'Initech', 'Total'])
         ->assertSee(['$6,000.00', '$14,500.00', '$8,000.00', '41%'])
         ->assertDontSee(['$9,999.00', 'Gus Globex', 'Hooli']);
@@ -29,11 +30,11 @@ test('the widget renders the table', function () {
 
 test('the widget follows the page filters', function () {
     Livewire::test(RevenueByClientWidget::class, ['pageFilters' => ['owner' => (string) $this->money->bob->id]])
-        ->assertSee('Top client: Umbrella (deleted), 100% of the money collected this month.')
+        ->assertSee('Top client: Umbrella (deleted), 100% of the revenue collected this month.')
         ->assertDontSee('Northwind');
 
     Livewire::test(RevenueByClientWidget::class, ['pageFilters' => ['period' => 'last_month']])
-        ->assertSee('Top client: Northwind, 100% of the money collected last month.');
+        ->assertSee('Top client: Northwind, 100% of the revenue collected last month.');
 });
 
 test('there is no top client sentence when the total is not positive', function () {

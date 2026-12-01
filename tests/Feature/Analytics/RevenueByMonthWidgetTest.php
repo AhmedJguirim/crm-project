@@ -148,8 +148,8 @@ test('it is a bar chart with titled, coloured datasets', function () {
 
     expect(invade($widget)->getType())->toBe('bar')
         ->and($widget->getHeading())->toBe('Revenue by month')
-        ->and($widget->getDescription())->toBe('Cash collected (payments minus refunds) and value of deals won, per month over the last 12 months.')
-        ->and($data['datasets'][0])->toMatchArray(['label' => 'Cash collected', 'backgroundColor' => '#3b82f6', 'borderColor' => '#3b82f6'])
+        ->and($widget->getDescription())->toBe('Revenue collected net of tax (payments minus refunds, without the tax they include) and value of deals won, per month over the last 12 months.')
+        ->and($data['datasets'][0])->toMatchArray(['label' => 'Revenue collected (net of tax)', 'backgroundColor' => '#3b82f6', 'borderColor' => '#3b82f6'])
         ->and($data['datasets'][1])->toMatchArray(['label' => 'Won deal value', 'backgroundColor' => '#ea580c', 'borderColor' => '#ea580c'])
         ->and(invade($widget)->getOptions())->toBe(['scales' => ['y' => ['beginAtZero' => true]]])
         ->and(invade($widget)->getPollingInterval())->toBeNull()

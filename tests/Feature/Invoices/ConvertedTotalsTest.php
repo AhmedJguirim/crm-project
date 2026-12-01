@@ -248,11 +248,14 @@ test('the converted amount only takes known expressions', function (string $expr
     'injection' => 'amount); DROP TABLE invoices; --',
     'arithmetic' => 'invoices.amount * 0',
     'other table' => 'deals.value',
+    'net expression times zero' => HomeAmount::PAYMENT_NET_OF_TAX.' * 0',
+    'net expression without the tax' => str_replace('invoices.tax_total', '0', HomeAmount::PAYMENT_NET_OF_TAX),
 ]);
 
 test('the SQL helper', function () {
     expect(HomeAmount::rateSql())->toBe('COALESCE(invoices.exchange_rate, CASE WHEN invoices.currency = ? THEN 1 END)')
         ->and(HomeAmount::sql('invoices.amount'))->toBe('ROUND((invoices.amount) * COALESCE(invoices.exchange_rate, CASE WHEN invoices.currency = ? THEN 1 END), 2)')
+        ->and(HomeAmount::sql(HomeAmount::PAYMENT_NET_OF_TAX))->toBe('ROUND((CASE WHEN invoices.tax_total = 0 OR invoices.amount = 0 THEN invoice_payments.amount ELSE ROUND(invoice_payments.amount * (invoices.amount - invoices.tax_total) / invoices.amount, 2) END) * COALESCE(invoices.exchange_rate, CASE WHEN invoices.currency = ? THEN 1 END), 2)')
         ->and(HomeAmount::binding())->toBe('TND');
 });
 

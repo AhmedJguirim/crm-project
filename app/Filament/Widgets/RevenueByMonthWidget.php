@@ -12,8 +12,8 @@ use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Illuminate\Contracts\Support\Htmlable;
 
 /**
- * Dashboard grouped bar chart of the last 12 local months (the current one last): cash collected (payments minus
- * refunds of the invoice ledger, by paid_on) next to the value of the deals won (by won_at). It follows the
+ * Dashboard grouped bar chart of the last 12 local months (the current one last): revenue collected net of tax
+ * (payments minus refunds of the invoice ledger, without the tax they include, by paid_on) next to the value of the deals won (by won_at). It follows the
  * dashboard's owner filter and ignores the period filter, since it is a trend.
  */
 class RevenueByMonthWidget extends ChartWidget
@@ -38,7 +38,7 @@ class RevenueByMonthWidget extends ChartWidget
 
     public function getDescription(): string|Htmlable|null
     {
-        return 'Cash collected (payments minus refunds) and value of deals won, per month over the last 12 months.';
+        return 'Revenue collected net of tax (payments minus refunds, without the tax they include) and value of deals won, per month over the last 12 months.';
     }
 
     protected function getType(): string
@@ -54,13 +54,13 @@ class RevenueByMonthWidget extends ChartWidget
         $ownerId = DashboardFilters::fromPageFilters($this->pageFilters)->ownerId;
         $periods = ReportPeriod::forPreset(ReportPeriodPreset::ThisMonth)->trail(self::MONTHS);
 
-        $cash = DashboardKpis::cashCollectedByPeriod($periods, $ownerId);
+        $cash = DashboardKpis::revenueCollectedByPeriod($periods, $ownerId);
         $won = DashboardKpis::dealFiguresByPeriod($periods, $ownerId);
 
         return [
             'datasets' => [
                 [
-                    'label' => 'Cash collected',
+                    'label' => 'Revenue collected (net of tax)',
                     'data' => array_map(fn (float $amount): float => round($amount, 2), $cash),
                     'backgroundColor' => self::CASH_COLOR,
                     'borderColor' => self::CASH_COLOR,

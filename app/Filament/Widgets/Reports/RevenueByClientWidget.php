@@ -16,8 +16,8 @@ use Filament\Widgets\TableWidget;
 use Illuminate\Support\Number;
 
 /**
- * Reports page table of the money collected per client in the page's period, each client's share, and what it still
- * owes today (see RevenueByClient). It follows the period and owner filters and is not discovered onto the dashboard:
+ * Reports page table of the revenue collected per client in the page's period, net of tax, each client's share, and what it
+ * still owes today, tax included (see RevenueByClient). It follows the period and owner filters and is not discovered onto the dashboard:
  * only the Reports page lists it.
  */
 class RevenueByClientWidget extends TableWidget
@@ -40,12 +40,12 @@ class RevenueByClientWidget extends TableWidget
         $total = $rows['total'] ?? null;
 
         $sentence = $top !== null && ! $top['is_total'] && $top['collected'] > 0 && $total !== null && $total['collected'] > 0
-            ? 'Top client: '.$top['client'].', '.$top['share'].' of the money collected '.$phrase.'. '
+            ? 'Top client: '.$top['client'].', '.$top['share'].' of the revenue collected '.$phrase.'. '
             : '';
 
         return $table
             ->heading('Revenue by client')
-            ->description($sentence.'Money collected '.$phrase.' (payments minus refunds) and the balance still owed today, by client. An invoice counts for the company of its deal, else for its contact\'s company when the contact has exactly one, else for the contact.')
+            ->description($sentence.'Revenue collected '.$phrase.', net of tax (payments minus refunds, without the tax they include), and the balance still owed today, tax included, by client. An invoice counts for the company of its deal, else for its contact\'s company when the contact has exactly one, else for the contact.')
             ->records(fn (): array => $rows)
             ->paginated(false)
             ->emptyStateHeading('No revenue')
@@ -64,14 +64,14 @@ class RevenueByClientWidget extends TableWidget
                     ->description(fn (array $record): ?string => $record['kind'])
                     ->weight(fn (array $record): ?FontWeight => $record['is_total'] ? FontWeight::Bold : null),
                 TextColumn::make('collected')
-                    ->label('Collected')
+                    ->label('Collected (net of tax)')
                     ->alignEnd()
                     ->formatStateUsing(fn (float $state): string => Number::currency($state, $currency, precision: 2)),
                 TextColumn::make('share')
                     ->label('Share')
                     ->alignEnd(),
                 TextColumn::make('outstanding')
-                    ->label('Outstanding')
+                    ->label('Outstanding (tax incl.)')
                     ->alignEnd()
                     ->formatStateUsing(fn (float $state): string => Number::currency($state, $currency, precision: 2)),
             ]);
@@ -86,7 +86,7 @@ class RevenueByClientWidget extends TableWidget
     private function exportSheet(array $rows, string $currency): array
     {
         return [
-            'headers' => ['Client', 'Type', "Collected ({$currency})", 'Share', "Outstanding ({$currency})"],
+            'headers' => ['Client', 'Type', "Collected net of tax ({$currency})", 'Share', "Outstanding tax incl. ({$currency})"],
             'rows' => array_values(array_map(fn (array $row): array => [
                 $row['client'],
                 $row['kind'] ?? '',
