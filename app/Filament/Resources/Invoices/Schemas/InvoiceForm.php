@@ -35,7 +35,7 @@ class InvoiceForm
 
     private const UNIT_PRICE_MESSAGE = 'Enter a unit price of 0 or more with at most 2 decimals.';
 
-    private const TAX_RATE_MESSAGE = 'Enter a tax rate from 0 to 100 with at most 2 decimals.';
+    public const TAX_RATE_MESSAGE = 'Enter a tax rate from 0 to 100 with at most 2 decimals.';
 
     private const STATUS_REFUSAL = 'Only the owner, an admin or the person who created this invoice can change its status.';
 
@@ -211,6 +211,27 @@ class InvoiceForm
                     ->required()
                     ->default(fn (): string => LocalTime::now()->addDays(30)->toDateString()),
 
+                TextInput::make('default_tax_rate')
+                    ->label('Default tax rate')
+                    ->numeric()
+                    ->required()
+                    ->minValue(0)
+                    ->maxValue(100)
+                    ->rules(['decimal:0,2'])
+                    ->suffix('%')
+                    ->default(fn (): string => (string) (CurrentOrganization::find()?->default_tax_rate ?? '0'))
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(fn (TextInput $component, mixed $old, Get $get, Set $set) => self::moveLinesToDefaultRate($component->getRawState(), $old, $get, $set))
+                    ->disabled(fn (?Invoice $record): bool => self::linesLockReason($record) !== null)
+                    ->helperText(fn (?Invoice $record): string => self::linesLockReason($record) ?? 'New lines start with this rate. Lines still at the previous default follow it.')
+                    ->validationMessages([
+                        'required' => self::TAX_RATE_MESSAGE,
+                        'numeric' => self::TAX_RATE_MESSAGE,
+                        'min' => self::TAX_RATE_MESSAGE,
+                        'max' => self::TAX_RATE_MESSAGE,
+                        'decimal' => self::TAX_RATE_MESSAGE,
+                    ]),
+
                 Repeater::make('lines')
                     ->label('Lines')
                     ->table([
@@ -264,7 +285,7 @@ class InvoiceForm
                             ->hiddenLabel()
                             ->numeric()
                             ->nullable()
-                            ->default('0')
+                            ->default(fn (Get $get): string => self::lineDefaultRate($get('../../default_tax_rate')))
                             ->minValue(0)
                             ->maxValue(100)
                             ->rules(['decimal:0,2'])
@@ -488,6 +509,58 @@ class InvoiceForm
 
         if ($deal->value) {
             $set("lines.{$key}.unit_price", $deal->value);
+        }
+    }
+
+    private static function isValidRate(mixed $value): bool
+    {
+        $value = self::numberAsString($value);
+
+        return is_string($value) && preg_match('/^\d{1,3}(?:\.\d{1,2})?\z/', $value) === 1 && (float) $value <= 100;
+    }
+
+    /**
+     * The rate a new line starts at: the invoice's default when it is a valid rate, otherwise the organization's.
+     */
+    private static function lineDefaultRate(mixed $invoiceDefault): string
+    {
+        if (self::isValidRate($invoiceDefault)) {
+            return (string) self::numberAsString($invoiceDefault);
+        }
+
+        return (string) (CurrentOrganization::find()?->default_tax_rate ?? '0');
+    }
+
+    /**
+     * Whether two rate states are the same rate (blank, null or missing count as 0; a non-scalar is never the same).
+     */
+    private static function isSameRate(mixed $first, mixed $second): bool
+    {
+        $first = $first === null || $first === '' ? 0 : $first;
+        $second = $second === null || $second === '' ? 0 : $second;
+
+        if (! is_numeric($first) || ! is_numeric($second)) {
+            return false;
+        }
+
+        return (int) round((float) $first * 100) === (int) round((float) $second * 100);
+    }
+
+    /**
+     * Changing the invoice's default moves the lines that were still at the previous default to the new one; lines at
+     * another rate are kept. The new default is the raw text of the field (the cast state turns `abc` into 0 and `1e1`
+     * into 10); an invalid one, an array included, moves nothing.
+     */
+    private static function moveLinesToDefaultRate(mixed $state, mixed $old, Get $get, Set $set): void
+    {
+        if (! self::isValidRate($state)) {
+            return;
+        }
+
+        foreach ((array) $get('lines') as $key => $line) {
+            if (is_array($line) && self::isSameRate($line['tax_rate'] ?? null, $old)) {
+                $set("lines.{$key}.tax_rate", self::numberAsString($state));
+            }
         }
     }
 

@@ -3,6 +3,7 @@
 use App\Data\OrganizationData;
 use App\Enums\OrganizationRole;
 use App\Filament\Pages\Tenancy\EditOrganization;
+use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
 use App\Models\Organization;
 use App\Models\User;
 use Filament\Facades\Filament;
@@ -256,6 +257,36 @@ describe('billing details', function () {
             ->and($after->description)->toBe('Keep me')
             ->and($after->timezone)->toBe($before->timezone)
             ->and($after->currency)->toBe($before->currency);
+    });
+
+    it('shows a default tax rate of 0 for a new organization and saves 5.5 on the current one only', function () {
+        $component = Livewire::test(EditOrganization::class)->assertFormFieldExists('default_tax_rate');
+
+        expect((float) $component->get('data.default_tax_rate'))->toBe(0.0);
+
+        $component->fillForm(['default_tax_rate' => '5.5'])->call('save')->assertHasNoFormErrors();
+
+        expect($this->acme->fresh()->default_tax_rate)->toBe('5.50')
+            ->and($this->globex->fresh()->default_tax_rate)->toBe('0.00');
+    });
+
+    it('refuses an invalid default tax rate with one plain message and writes nothing', function (string $value) {
+        $component = Livewire::test(EditOrganization::class)
+            ->fillForm(['default_tax_rate' => $value])
+            ->call('save');
+
+        expect($component->errors()->get('data.default_tax_rate'))->toBe([InvoiceForm::TAX_RATE_MESSAGE])
+            ->and($this->acme->fresh()->default_tax_rate)->toBe('0.00');
+    })->with(['-1', '100.01', '7.255', 'abc', '']);
+
+    it('accepts 100 and 0 as the default tax rate', function () {
+        Livewire::test(EditOrganization::class)->fillForm(['default_tax_rate' => '100'])->call('save')->assertHasNoFormErrors();
+
+        expect($this->acme->fresh()->default_tax_rate)->toBe('100.00');
+
+        Livewire::test(EditOrganization::class)->fillForm(['default_tax_rate' => '0'])->call('save')->assertHasNoFormErrors();
+
+        expect($this->acme->fresh()->default_tax_rate)->toBe('0.00');
     });
 
     it('does not share the billing details to the frontend', function () {

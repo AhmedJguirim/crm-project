@@ -112,7 +112,7 @@ class CreateInvoice extends CreateRecord
                 return [
                     'contact_id' => $deal->contact_id,
                     'deal_id' => $deal->id,
-                    'lines' => [['description' => $deal->title, 'quantity' => '1', 'unit_price' => $deal->value]],
+                    'lines' => [['description' => $deal->title, 'quantity' => '1', 'unit_price' => $deal->value, 'tax_rate' => (string) (CurrentOrganization::find()?->default_tax_rate ?? '0')]],
                 ];
             }
         }

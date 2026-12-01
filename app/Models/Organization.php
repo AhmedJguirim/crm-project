@@ -30,6 +30,15 @@ class Organization extends Model
     /** Days a deleted organization is kept before `organizations:purge` removes it for good. */
     public const int DELETION_GRACE_DAYS = 30;
 
+    /**
+     * The database default, so a model that was not read back from the database still has a rate to show.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'default_tax_rate' => '0.00',
+    ];
+
     protected $fillable = [
         'name',
         'slug',
@@ -48,6 +57,7 @@ class Organization extends Model
         'bank_details',
         'invoice_footer',
         'tax_exempt_note',
+        'default_tax_rate',
     ];
 
     protected function casts(): array
@@ -55,6 +65,7 @@ class Organization extends Model
         return [
             'personal_team' => 'boolean',
             'currency' => Currency::class,
+            'default_tax_rate' => 'decimal:2',
         ];
     }
 

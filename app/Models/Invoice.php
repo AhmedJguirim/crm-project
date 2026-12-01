@@ -42,6 +42,7 @@ class Invoice extends Model
         'paid_at',
         'notes',
         'tax_exempt_note',
+        'default_tax_rate',
         'created_by',
     ];
 
@@ -51,6 +52,7 @@ class Invoice extends Model
             'amount' => 'decimal:2',
             'amount_paid' => 'decimal:2',
             'tax_total' => 'decimal:2',
+            'default_tax_rate' => 'decimal:2',
             'currency' => Currency::class,
             'exchange_rate' => 'decimal:8',
             'payment_terms' => 'integer',

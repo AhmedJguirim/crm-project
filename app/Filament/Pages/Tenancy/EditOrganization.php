@@ -3,6 +3,7 @@
 namespace App\Filament\Pages\Tenancy;
 
 use App\Actions\Organization\DeleteOrganization;
+use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
 use App\Filament\Support\OrganizationCurrencySelect;
 use App\Filament\Support\OrganizationNameInput;
 use App\Filament\Support\OrganizationTimezoneSelect;
@@ -91,6 +92,22 @@ class EditOrganization extends EditTenantProfile
                             ->maxLength(50)
                             ->nullable()
                             ->dehydrateStateUsing(self::trimmedOrNull(...)),
+                        TextInput::make('default_tax_rate')
+                            ->label('Default tax rate')
+                            ->helperText('Prefilled on every new invoice and its lines. Each invoice and each line can change it.')
+                            ->numeric()
+                            ->required()
+                            ->minValue(0)
+                            ->maxValue(100)
+                            ->rules(['decimal:0,2'])
+                            ->suffix('%')
+                            ->validationMessages([
+                                'required' => InvoiceForm::TAX_RATE_MESSAGE,
+                                'numeric' => InvoiceForm::TAX_RATE_MESSAGE,
+                                'min' => InvoiceForm::TAX_RATE_MESSAGE,
+                                'max' => InvoiceForm::TAX_RATE_MESSAGE,
+                                'decimal' => InvoiceForm::TAX_RATE_MESSAGE,
+                            ]),
                         Textarea::make('tax_exempt_note')
                             ->label('Default VAT exempt note')
                             ->helperText('Prefilled on every new invoice and printed under its totals, e.g. "TVA non applicable, art. 293 B du CGI". Each invoice can change it.')
