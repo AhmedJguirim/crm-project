@@ -91,6 +91,14 @@ class EditOrganization extends EditTenantProfile
                             ->maxLength(50)
                             ->nullable()
                             ->dehydrateStateUsing(self::trimmedOrNull(...)),
+                        Textarea::make('tax_exempt_note')
+                            ->label('Default VAT exempt note')
+                            ->helperText('Prefilled on every new invoice and printed under its totals, e.g. "TVA non applicable, art. 293 B du CGI". Each invoice can change it.')
+                            ->rows(2)
+                            ->maxLength(500)
+                            ->nullable()
+                            ->columnSpanFull()
+                            ->dehydrateStateUsing(self::trimmedOrNull(...)),
                         Textarea::make('bank_details')
                             ->label('Bank details')
                             ->helperText('IBAN, BIC and bank name, as they should appear on the invoice.')

@@ -203,6 +203,13 @@
             white-space: pre-line;
         }
 
+        .tax-exempt-note {
+            margin-top: 12px;
+            font-size: 12px;
+            color: #374151;
+            white-space: pre-line;
+        }
+
         .org-logo {
             max-height: 60px;
             max-width: 220px;
@@ -369,6 +376,10 @@
                 </tr>
             </tfoot>
         </table>
+
+        @if (filled($invoice->tax_exempt_note))
+            <div class="tax-exempt-note">{{ $invoice->tax_exempt_note }}</div>
+        @endif
 
         {{-- Notes --}}
         @if (filled($invoice->notes))

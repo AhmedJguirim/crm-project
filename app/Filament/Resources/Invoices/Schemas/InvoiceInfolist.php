@@ -136,6 +136,10 @@ class InvoiceInfolist
                             ->label('Total')
                             ->state(fn (Invoice $record): string => $record->formatMoney($record->amount))
                             ->weight('bold'),
+
+                        TextEntry::make('tax_exempt_note')
+                            ->label('VAT exempt note')
+                            ->visible(fn (Invoice $record): bool => filled($record->tax_exempt_note)),
                     ]),
 
                 Section::make('Payments')

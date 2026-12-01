@@ -190,6 +190,42 @@ describe('billing details', function () {
         'footer' => ['invoice_footer', 1001, 'The invoice footer field must not be greater than 1000 characters.'],
     ]);
 
+    it('saves, trims and clears the default VAT exempt note', function () {
+        Livewire::test(EditOrganization::class)
+            ->fillForm(['tax_exempt_note' => '  TVA non applicable, art. 293 B du CGI  '])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        expect($this->acme->fresh()->tax_exempt_note)->toBe('TVA non applicable, art. 293 B du CGI')
+            ->and($this->globex->fresh()->tax_exempt_note)->toBeNull();
+
+        Filament::setTenant($this->acme->fresh());
+
+        Livewire::test(EditOrganization::class)
+            ->assertFormSet(['tax_exempt_note' => 'TVA non applicable, art. 293 B du CGI'])
+            ->fillForm(['tax_exempt_note' => " \n "])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        expect($this->acme->fresh()->tax_exempt_note)->toBeNull();
+    });
+
+    it('limits the default VAT exempt note to 500 characters', function () {
+        Livewire::test(EditOrganization::class)
+            ->fillForm(['tax_exempt_note' => str_repeat('é', 501)])
+            ->call('save')
+            ->assertHasFormErrors(['tax_exempt_note' => 'The default VAT exempt note field must not be greater than 500 characters.']);
+
+        expect($this->acme->fresh()->tax_exempt_note)->toBeNull();
+
+        Livewire::test(EditOrganization::class)
+            ->fillForm(['tax_exempt_note' => str_repeat('é', 500)])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        expect($this->acme->fresh()->tax_exempt_note)->toBe(str_repeat('é', 500));
+    });
+
     it('accepts and stores the maximum length of every field, multibyte', function () {
         $max = ['legal_name' => 255, 'address_line' => 255, 'zip' => 20, 'city' => 100, 'country' => 100, 'tax_id' => 50, 'bank_details' => 500, 'invoice_footer' => 1000];
 

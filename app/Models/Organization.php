@@ -47,6 +47,7 @@ class Organization extends Model
         'tax_id',
         'bank_details',
         'invoice_footer',
+        'tax_exempt_note',
     ];
 
     protected function casts(): array

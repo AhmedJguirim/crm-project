@@ -41,6 +41,7 @@ class Invoice extends Model
         'due_at',
         'paid_at',
         'notes',
+        'tax_exempt_note',
         'created_by',
     ];
 

@@ -309,6 +309,20 @@ class InvoiceForm
                     ->label('Total')
                     ->state(fn (Get $get, ?Invoice $record): string => self::totalsLine('total', $get, $record)),
 
+                Textarea::make('tax_exempt_note')
+                    ->label('VAT exempt note')
+                    ->validationAttribute('VAT exempt note')
+                    ->rows(2)
+                    ->maxLength(500)
+                    ->nullable()
+                    ->columnSpanFull()
+                    ->default(fn (): ?string => CurrentOrganization::find()?->tax_exempt_note)
+                    ->disabled(fn (?Invoice $record): bool => self::isIssued($record))
+                    ->helperText(fn (?Invoice $record): string => self::isIssued($record)
+                        ? "The VAT exempt note can't change once the invoice is issued."
+                        : 'Printed under the totals, e.g. when no VAT applies.')
+                    ->dehydrateStateUsing(fn (?string $state): ?string => filled(trim((string) $state)) ? trim((string) $state) : null),
+
                 Textarea::make('notes')
                     ->rows(4)
                     ->nullable()
