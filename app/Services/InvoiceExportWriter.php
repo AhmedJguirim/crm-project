@@ -20,7 +20,7 @@ use ZipArchive;
  * `Invoices` and a `Payments` sheet (a CSV file cannot hold two sheets). Ids and related ids come with readable names,
  * timestamps are in the organization timezone (named in their header) and calendar dates are never shifted. Formula
  * safety and number cells are those of {@see ExportCells}. The home amount is the invoice amount at its frozen rate,
- * rounded to cents like the reports.
+ * rounded to cents like the reports. The subtotal and the tax are the stored ones, in the invoice currency: subtotal + tax = amount.
  */
 class InvoiceExportWriter
 {
@@ -39,6 +39,8 @@ class InvoiceExportWriter
         'status',
         'currency',
         'exchange rate',
+        'subtotal',
+        'tax',
         'amount',
         'amount paid',
         'home amount',
@@ -53,6 +55,7 @@ class InvoiceExportWriter
         'deal',
         'created by',
         'notes',
+        'tax exempt note',
         'created at',
         'updated at',
     ];
@@ -111,6 +114,8 @@ class InvoiceExportWriter
             (string) $invoice->status?->getLabel(),
             (string) $invoice->currency->value,
             $invoice->exchange_rate === null ? '' : ExportCells::number(Invoice::trimExchangeRate((string) $invoice->exchange_rate), $format),
+            ExportCells::money($invoice->subtotal(), $format),
+            ExportCells::money($invoice->tax_total, $format),
             ExportCells::money($invoice->amount, $format),
             ExportCells::money($invoice->amount_paid, $format),
             $invoice->status === InvoiceStatus::Draft ? '' : ExportCells::money($invoice->getAttribute('home_amount'), $format),
@@ -125,6 +130,7 @@ class InvoiceExportWriter
             (string) $invoice->deal?->title,
             (string) $invoice->creator?->email,
             (string) $invoice->notes,
+            (string) $invoice->tax_exempt_note,
             (string) LocalTime::format($invoice->created_at, self::TIMESTAMP_FORMAT, $this->timezone),
             (string) LocalTime::format($invoice->updated_at, self::TIMESTAMP_FORMAT, $this->timezone),
         ], $format);

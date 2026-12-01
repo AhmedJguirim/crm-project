@@ -109,6 +109,8 @@ test('the PDF, the View page, the list and the CSV export agree on a taxed invoi
 
     expect($cell('Subtotal'))->toBe('$160.00')
         ->and($cell('Total'))->toBe('$182.75')
+        ->and(($this->exportRow)()['subtotal'])->toBe('160.00')
+        ->and(($this->exportRow)()['tax'])->toBe('22.75')
         ->and(($this->exportRow)()['amount'])->toBe('182.75');
 
     Livewire::test(ListInvoices::class)->assertTableColumnFormattedStateSet('amount', '$182.75', $this->invoice);
