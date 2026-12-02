@@ -76,6 +76,14 @@ return [
     'home' => '/admin',
 
     /*
+     * A finished password reset lands directly on the panel login so its "reset" flash survives (/login would cost an
+     * extra redirect that consumes it). A literal path: config loads before the routes exist.
+     */
+    'redirects' => [
+        'password-reset' => '/admin/login',
+    ],
+
+    /*
     |--------------------------------------------------------------------------
     | Fortify Routes Prefix / Subdomain
     |--------------------------------------------------------------------------

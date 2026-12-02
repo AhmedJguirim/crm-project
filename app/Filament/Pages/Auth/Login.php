@@ -13,15 +13,51 @@ use DanHarrin\LivewireRateLimiting\Exceptions\TooManyRequestsException;
 use Filament\Auth\Http\Responses\Contracts\LoginResponse;
 use Filament\Auth\Pages\Login as BaseLogin;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Component;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use SensitiveParameter;
 
 class Login extends BaseLogin
 {
+    /**
+     * Shows the "Forgot password?" hint on the password field, pointing at the Fortify reset flow (generic answer,
+     * per-IP limits, queued encrypted mail, other sessions ended). Filament's own `->passwordReset()` is not enabled,
+     * so its hint never renders. Same markup as Filament's hint.
+     */
+    protected function getPasswordFormComponent(): Component
+    {
+        /** @var TextInput $component */
+        $component = parent::getPasswordFormComponent();
+
+        return $component->hint(new HtmlString(Blade::render(
+            '<x-filament::link :href="$url" tabindex="-1">{{ $label }}</x-filament::link>',
+            [
+                'url' => route('password.request'),
+                'label' => __('filament-panels::auth/pages/login.actions.request_password_reset.label'),
+            ],
+        )));
+    }
+
+    /**
+     * After a finished password reset Fortify redirects here with the flash status "Your password has been reset."; only
+     * that exact server-set text shows a notification, any other status is ignored.
+     */
+    public function mount(): void
+    {
+        parent::mount();
+
+        if (session('status') === __('passwords.reset')) {
+            Notification::make()->title(__('passwords.reset'))->success()->send();
+        }
+    }
+
     /**
      * Besides Filament's per-IP limit, an email address is locked for 15 minutes after 10 failed password checks from
      * any IP (SEC-42). A locked email never reaches the password check and the refusal is the same for an unknown email,

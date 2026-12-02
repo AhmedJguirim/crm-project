@@ -186,7 +186,7 @@ test('a password reset ends every session of the user', function () {
             'password_confirmation' => 'reset-password-33',
         ])
             ->assertSessionHasNoErrors()
-            ->assertRedirect(route('login', absolute: false));
+            ->assertRedirect(Filament::getLoginUrl());
 
         return true;
     });

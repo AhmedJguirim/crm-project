@@ -2,6 +2,7 @@
 
 use App\Models\User;
 use App\Notifications\QueuedResetPassword;
+use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 
@@ -54,7 +55,7 @@ test('password can be reset with valid token', function () {
 
         $response
             ->assertSessionHasNoErrors()
-            ->assertRedirect(route('login', absolute: false));
+            ->assertRedirect(Filament::getLoginUrl());
 
         return true;
     });
@@ -78,7 +79,7 @@ test('a user stored with capitals gets a reset link and can reset with another c
             'password_confirmation' => 'N3w-passw0rd!',
         ])
             ->assertSessionHasNoErrors()
-            ->assertRedirect(route('login', absolute: false));
+            ->assertRedirect(Filament::getLoginUrl());
 
         return true;
     });
@@ -116,4 +117,43 @@ test('the reset password form keeps answering a missing email with the required 
         'password' => 'new-password',
         'password_confirmation' => 'new-password',
     ])->assertSessionHasErrors(['email' => 'The email field is required.']);
+});
+
+// BUG-107: the panel login offers the reset flow and a finished reset lands back on it
+test('the panel login shows the forgot password link to the reset flow', function () {
+    $this->get(Filament::getLoginUrl())
+        ->assertOk()
+        ->assertSee('Forgot password?')
+        ->assertSee('href="'.route('password.request').'"', false);
+});
+
+test('the forgot password page opens for a guest and links back to the panel login', function () {
+    $this->get(route('password.request'))
+        ->assertOk()
+        ->assertSee('Forgot password')
+        ->assertSee('href="'.Filament::getLoginUrl().'"', false);
+});
+
+test('the reset round trip lands on the panel login with the reset status', function () {
+    Notification::fake();
+
+    $ann = User::factory()->create(['email' => 'ann@example.com', 'password' => 'password']);
+
+    $this->post(route('password.email'), ['email' => 'ann@example.com']);
+
+    Notification::assertSentTo($ann, QueuedResetPassword::class, function ($notification) {
+        $this->post(route('password.update'), [
+            'token' => $notification->token,
+            'email' => 'ann@example.com',
+            'password' => 'N3w-passw0rd!',
+            'password_confirmation' => 'N3w-passw0rd!',
+        ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(Filament::getLoginUrl())
+            ->assertSessionHas('status', 'Your password has been reset.');
+
+        return true;
+    });
+
+    expect(Hash::check('N3w-passw0rd!', $ann->fresh()->password))->toBeTrue();
 });

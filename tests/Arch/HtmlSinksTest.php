@@ -22,6 +22,9 @@ function htmlSinkAllowList(): array
             'html-string' => 'rule names through e(), conditions from SegmentConditionDescriber; XssRenderingTest',
             'html-method' => 'rule names through e(), conditions from SegmentConditionDescriber; XssRenderingTest',
         ],
+        'app/Filament/Pages/Auth/Login.php' => [
+            'html-string' => 'the Forgot password? hint: a route() URL and a vendor translation label through Blade escaping, no user text; PasswordResetTest (BUG-107)',
+        ],
         'app/Filament/Pages/Auth/EmailVerificationPrompt.php' => [
             'html-string' => 'the vendor translation line plus the rendered resend and change-email link actions, fixed text and the panel profile URL only, no user text (the user email is a plain Text string); PanelProfileUnverifiedUserTest',
         ],

@@ -260,3 +260,20 @@ test('GET /login sends a signed-in user away from the login', function () {
     $response->assertRedirect();
     expect($response->headers->get('Location'))->not->toBe(Filament::getLoginUrl());
 });
+
+// BUG-107
+test('the panel login confirms a finished password reset', function () {
+    session()->flash('status', 'Your password has been reset.');
+
+    Livewire::test(Login::class)->assertNotified('Your password has been reset.');
+});
+
+test('the panel login ignores any other status value', function () {
+    session()->flash('status', 'If an account exists for this email address, we have emailed a password reset link.');
+
+    Livewire::test(Login::class)->assertNotNotified();
+});
+
+test('the panel login shows no notification without a status', function () {
+    Livewire::test(Login::class)->assertNotNotified();
+});
