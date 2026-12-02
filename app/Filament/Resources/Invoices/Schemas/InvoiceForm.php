@@ -25,6 +25,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Number;
 use Illuminate\Validation\Rule;
@@ -48,8 +49,13 @@ class InvoiceForm
                     ->relationship(
                         'contact',
                         'name',
-                        fn ($query) => $query->where('organization_id', CurrentOrganization::find()?->id)
+                        fn (Builder $query, ?Invoice $record): Builder => $query
+                            ->where('organization_id', CurrentOrganization::find()?->id)
+                            ->where(fn (Builder $query): Builder => $query
+                                ->whereNull('contacts.deleted_at')
+                                ->when($record?->contact_id, fn (Builder $query, int $contactId): Builder => $query->orWhere('contacts.id', $contactId)))
                     )
+                    ->getOptionLabelFromRecordUsing(fn (Contact $contact): string => $contact->name.($contact->trashed() ? ' (deleted)' : ''))
                     ->required()
                     ->searchable()
                     ->preload()
@@ -58,8 +64,12 @@ class InvoiceForm
                         $set('deal_id', null);
                     })
                     ->rules([
-                        fn () => Rule::exists(Contact::class, 'id')->where(
-                            fn ($query) => $query->where('organization_id', CurrentOrganization::find()?->id)
+                        fn (?Invoice $record) => Rule::exists(Contact::class, 'id')->where(
+                            fn ($query) => $query
+                                ->where('organization_id', CurrentOrganization::find()?->id)
+                                ->where(fn ($query) => $query
+                                    ->whereNull('deleted_at')
+                                    ->when($record?->contact_id, fn ($query, int $contactId) => $query->orWhere('id', $contactId)))
                         ),
                     ]),
 

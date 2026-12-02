@@ -32,6 +32,7 @@ class InvoiceInfolist
 
                         TextEntry::make('contact.name')
                             ->label('Contact')
+                            ->state(fn (Invoice $record): ?string => $record->contactLabel())
                             ->placeholder('—'),
 
                         TextEntry::make('deal.title')

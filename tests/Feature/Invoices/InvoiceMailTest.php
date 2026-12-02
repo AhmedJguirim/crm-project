@@ -141,6 +141,22 @@ it('finds a soft-deleted contact of the organization but never one of another or
         ->and($rows[1]->contact_id)->toBeNull();
 });
 
+it('still sends the invoice with its PDF when the contact was deleted', function () {
+    $this->zoe->delete();
+
+    app(InvoiceEmails::class)->queue($this->invoice, $this->mia, 'zoe@client.test', 'Invoice INV-2026-001', 'Hi');
+
+    $row = invoiceMailLedger($this->acme)->sole();
+    $sent = invoiceMailSent();
+
+    expect($row->status)->toBe(OutboundEmailStatus::Sent)
+        ->and($row->status_reason)->toBeNull()
+        ->and($sent)->toHaveCount(1)
+        ->and($sent[0]->getAttachments())->toHaveCount(1)
+        ->and($sent[0]->getAttachments()[0]->getFilename())->toBe('INV-2026-001.pdf')
+        ->and($sent[0]->getAttachments()[0]->getBody())->toStartWith('%PDF-');
+});
+
 it('reads the attachment through the same code as the download', function () {
     expect(InvoicePdf::fileName($this->invoice))->toBe('INV-2026-001.pdf');
 

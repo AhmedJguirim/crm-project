@@ -130,13 +130,13 @@ test('another organization invoices are not listed', function () {
         ->assertDontSee('INV-OTHER');
 });
 
-test('an invoice of a soft deleted contact is listed with a dash', function () {
+test('an invoice of a soft deleted contact is listed with its name marked deleted', function () {
     $invoice = ($this->lateInvoice)('INV-S', InvoiceStatus::Overdue, 300, 0, '2026-02-13');
     $invoice->contact->delete();
 
     Livewire::test(OverdueInvoicesWidget::class)
         ->assertCanSeeTableRecords([$invoice])
-        ->assertSeeInOrder(['INV-S', '—', '$300.00']);
+        ->assertSeeInOrder(['INV-S', 'Ingrid Svensson (deleted)', '$300.00']);
 });
 
 test('invoice numbers and contact names are escaped', function () {

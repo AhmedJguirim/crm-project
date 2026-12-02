@@ -64,11 +64,27 @@ class Invoice extends Model
     }
 
     /**
+     * The contact the invoice was billed to, including a contact that was deleted since, so the invoice still shows who it was for.
+     *
      * @return BelongsTo<Contact, $this>
      */
     public function contact(): BelongsTo
     {
-        return $this->belongsTo(Contact::class);
+        return $this->belongsTo(Contact::class)->withTrashed();
+    }
+
+    /**
+     * The contact's name for screens, followed by " (deleted)" when the contact was deleted (null without a contact).
+     */
+    public function contactLabel(): ?string
+    {
+        $contact = $this->contact;
+
+        if ($contact === null) {
+            return null;
+        }
+
+        return $contact->name.($contact->trashed() ? ' (deleted)' : '');
     }
 
     /**

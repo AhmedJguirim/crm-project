@@ -55,7 +55,10 @@ class InvoicesTable
                 TextColumn::make('contact.name')
                     ->label('Contact')
                     ->searchable()
-                    ->url(fn (Invoice $record): string => ContactResource::getUrl('view', ['record' => $record->contact]))
+                    ->formatStateUsing(fn (Invoice $record): ?string => $record->contactLabel())
+                    ->url(fn (Invoice $record): ?string => $record->contact
+                        ? ContactResource::getUrl('view', ['record' => $record->contact])
+                        : null)
                     ->openUrlInNewTab(),
 
                 TextColumn::make('deal.title')
@@ -108,7 +111,7 @@ class InvoicesTable
 
                 RecordKeySelectFilter::make('contact_id')
                     ->label('Contact')
-                    ->relationship('contact', 'name')
+                    ->relationship('contact', 'name', fn (Builder $query): Builder => $query->whereNull('contacts.deleted_at'))
                     ->searchable()
                     ->preload(),
 

@@ -43,6 +43,7 @@ class OverdueInvoicesWidget extends TableWidget
 
                 TextColumn::make('contact.name')
                     ->label('Contact')
+                    ->formatStateUsing(fn (Invoice $record): ?string => $record->contactLabel())
                     ->placeholder('—'),
 
                 TextColumn::make('balance')
