@@ -175,7 +175,6 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->font('Inter')
             ->viteTheme('resources/css/filament/admin/theme.css')
-            ->brandName('CRM')
             ->sidebarCollapsibleOnDesktop()
             ->maxContentWidth(Width::Full)
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')

@@ -93,7 +93,7 @@ test('the page shows the switch, on, and the password section', function () {
     $html = $this->get(Filament::getProfileUrl())
         ->assertOk()
         ->assertSee('Email notifications')
-        ->assertSee('Choose which emails you get from the CRM')
+        ->assertSee('Choose which emails you get from Iterpipe')
         ->assertSee('Task reminder emails')
         ->assertSee('Password')
         ->assertSee('Changing your password signs you out on your other devices.')

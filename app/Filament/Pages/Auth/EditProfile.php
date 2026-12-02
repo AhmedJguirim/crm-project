@@ -70,7 +70,7 @@ class EditProfile extends BaseEditProfile
                     $this->getCurrentPasswordFormComponent(),
                 ]),
             Section::make('Email notifications')
-                ->description('Choose which emails you get from the CRM')
+                ->description('Choose which emails you get from '.config('app.name'))
                 ->schema([
                     Toggle::make('task_reminder_mails')
                         ->label('Task reminder emails')

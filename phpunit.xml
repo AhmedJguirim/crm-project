@@ -28,6 +28,10 @@
         <env name="CACHE_STORE" value="array"/>
         <env name="DB_CONNECTION" value="pgsql"/>
         <env name="DB_DATABASE" value="srw-crm-test"/>
+        <env name="APP_NAME" value="Iterpipe" force="true"/>
+        <env name="MAIL_FROM_NAME" value="Iterpipe" force="true"/>
+        <server name="APP_NAME" value="Iterpipe" force="true"/>
+        <server name="MAIL_FROM_NAME" value="Iterpipe" force="true"/>
         <env name="MAIL_MAILER" value="array" force="true"/>
         <env name="RESEND_API_KEY" value="(null)" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>

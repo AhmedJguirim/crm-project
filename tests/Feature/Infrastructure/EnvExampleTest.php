@@ -54,3 +54,8 @@ test('the application key line appears once so key:generate can fill it', functi
     expect(preg_match_all('/^APP_KEY=$/m', file_get_contents(base_path('.env.example'))))->toBe(1)
         ->and(substr_count(file_get_contents(base_path('.env.example')), 'APP_KEY'))->toBe(1);
 });
+
+test('the example env names the app', function () {
+    expect(exampleEnvValues()['APP_NAME'])->toBe('Iterpipe')
+        ->and(exampleEnvValues()['MAIL_FROM_NAME'])->toBe('"${APP_NAME}"');
+});

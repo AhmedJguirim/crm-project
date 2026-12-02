@@ -38,7 +38,7 @@ test('the profile opens for an unverified user without the sections that need a 
     $this->get(Filament::getProfileUrl())
         ->assertOk()
         ->assertSee('Update your name and email address')
-        ->assertSee('Choose which emails you get from the CRM')
+        ->assertSee('Choose which emails you get from Iterpipe')
         ->assertDontSee('Ensure your account is using a long, random password to stay secure')
         ->assertDontSee('Two-factor authentication (2FA)')
         ->assertDontSee('Delete your account and your personal workspace');
