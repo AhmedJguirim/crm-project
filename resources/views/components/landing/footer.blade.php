@@ -9,7 +9,7 @@
     <div class="landing-container py-16">
         <div class="grid gap-10 md:grid-cols-3">
             <div>
-                <div class="text-xl font-black text-white">CRM</div>
+                <div class="text-xl font-black text-white">{{ config('app.name') }}</div>
                 <p class="mt-3 max-w-xs text-sm leading-7">A simple CRM for consultants, freelancers and small sales teams.</p>
             </div>
 
@@ -40,7 +40,7 @@
 
     <div class="border-t border-white/10">
         <div class="landing-container flex flex-col items-center justify-between gap-3 py-5 text-xs sm:flex-row">
-            <span>© {{ now()->year }} CRM</span>
+            <span>© {{ now()->year }} {{ config('app.name') }}</span>
             <nav aria-label="Legal" class="flex gap-5">
                 <a href="{{ route('privacy') }}" class="{{ $link }}">Privacy Policy</a>
                 <a href="{{ route('terms') }}" class="{{ $link }}">Terms of Service</a>

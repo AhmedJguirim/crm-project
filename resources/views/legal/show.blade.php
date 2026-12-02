@@ -4,9 +4,9 @@
     $registerUrl = $panel->getRegistrationUrl();
     $appUrl = auth()->check() ? $panel->getUrl() : null;
 @endphp
-<x-layouts::landing :title="$title.' — CRM'" :description="$description" :canonical="$canonical" :preload-hero="false">
+<x-layouts::landing :title="$title.' — '.config('app.name')" :description="$description" :canonical="$canonical" :preload-hero="false">
     <header class="landing-container py-6">
-        <a href="{{ route('home') }}" class="rounded-md text-xl font-black text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 dark:text-white">CRM</a>
+        <a href="{{ route('home') }}" class="rounded-md text-xl font-black text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 dark:text-white">{{ config('app.name') }}</a>
     </header>
 
     <main id="main" tabindex="-1" class="outline-none">

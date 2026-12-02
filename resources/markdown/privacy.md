@@ -1,15 +1,15 @@
 Last updated: 6 November 2026
 
-This Privacy Policy explains how CRM collects, uses and protects personal data. It should be read together with our [Terms of Service](/terms).
+This Privacy Policy explains how :app_name collects, uses and protects personal data. It should be read together with our [Terms of Service](/terms).
 
 ## Who we are
 
-CRM is operated by [OWNER: legal name], [OWNER: postal address]. For anything about your personal data, write to [OWNER: contact email].
+:app_name is operated by [OWNER: legal name], [OWNER: postal address]. For anything about your personal data, write to [OWNER: contact email].
 
 ## Our two roles
 
 - **Controller for your account data.** We decide why and how the data needed to run your account is processed (see "What we collect").
-- **Processor for the data you enter.** The contacts, companies, deals, activities, tasks, invoices and files you store in CRM are your data. For that data you are the controller and we are the processor, acting only on your instructions. The rules for this are in the "Data processing" section of the [Terms of Service](/terms).
+- **Processor for the data you enter.** The contacts, companies, deals, activities, tasks, invoices and files you store in :app_name are your data. For that data you are the controller and we are the processor, acting only on your instructions. The rules for this are in the "Data processing" section of the [Terms of Service](/terms).
 
 ## What we collect
 

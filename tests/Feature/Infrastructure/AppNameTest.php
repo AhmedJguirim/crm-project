@@ -5,6 +5,7 @@ use App\Models\Organization;
 use App\Models\OrganizationInvite;
 use App\Models\User;
 use App\Support\Security\LoggedAppAuthentication;
+use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
 use Filament\Pages\Dashboard;
 
@@ -75,3 +76,53 @@ test('no config file other than app.php reads APP_NAME and the redis prefix is p
 
     expect(file_get_contents(config_path('database.php')))->toContain("env('REDIS_PREFIX', 'laravel-database-')");
 });
+
+test('the landing page names the app for a guest', function () {
+    $this->withoutVite();
+    $this->travelTo(CarbonImmutable::parse('2027-03-01 10:00:00', 'UTC'));
+
+    $html = $this->get('/')->assertOk()->getContent();
+
+    expect($html)->toContain('<title>Iterpipe — CRM for consultants, freelancers and small sales teams</title>')
+        ->toContain('<meta property="og:title" content="Iterpipe — CRM for consultants, freelancers and small sales teams">')
+        ->toContain('<meta property="og:site_name" content="Iterpipe">')
+        ->toContain('<meta property="og:image:alt" content="Iterpipe: your clients, deals and invoices, in one place.">')
+        ->toContain('© 2027 Iterpipe')
+        ->not->toMatch('#>\s*CRM\s*<#');
+
+    expect(preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $html, $matches))->toBe(1)
+        ->and(json_decode($matches[1], true, 512, JSON_THROW_ON_ERROR)['name'])->toBe('Iterpipe');
+});
+
+test('the landing page follows a renamed app', function () {
+    $this->withoutVite();
+    config(['app.name' => 'Acme Test']);
+
+    $html = $this->get('/')->assertOk()->getContent();
+
+    expect($html)->toContain('<title>Acme Test — CRM for consultants, freelancers and small sales teams</title>')
+        ->toContain('<meta property="og:site_name" content="Acme Test">')
+        ->not->toContain('Iterpipe')
+        ->and(preg_match_all('#>\s*Acme Test\s*<#', $html))->toBeGreaterThanOrEqual(3)
+        ->and(preg_match_all('/\bCRM\b/', $html))->toBe(5);
+
+    expect(preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $html, $matches))->toBe(1)
+        ->and(json_decode($matches[1], true, 512, JSON_THROW_ON_ERROR)['name'])->toBe('Acme Test');
+});
+
+test('a legal page follows a renamed app', function (string $route, string $title, string $description, string $bodyText) {
+    $this->withoutVite();
+    config(['app.name' => 'Acme Test']);
+
+    $html = $this->get(route($route))->assertOk()->getContent();
+
+    expect($html)->toContain("<title>{$title} — Acme Test</title>")
+        ->toContain('<meta name="description" content="'.$description.'">')
+        ->toContain($bodyText)
+        ->not->toContain(':app_name')
+        ->not->toContain('Iterpipe')
+        ->and(preg_match_all('/\bCRM\b/', $html))->toBe(1);
+})->with([
+    'privacy' => ['privacy', 'Privacy Policy', 'How Acme Test collects, uses and protects personal data.', 'This Privacy Policy explains how Acme Test collects'],
+    'terms' => ['terms', 'Terms of Service', 'The terms for using Acme Test, including how we process the data you store in it.', 'By creating an account or using Acme Test you agree to these terms.'],
+]);

@@ -23,7 +23,7 @@ function landingExpectedStructuredData(): array
     return [
         '@context' => 'https://schema.org',
         '@type' => 'SoftwareApplication',
-        'name' => 'CRM',
+        'name' => 'Iterpipe',
         'description' => "Keep every contact and company organized, move deals through your pipeline, follow up on time and see what you're owed.",
         'url' => url('/'),
         'applicationCategory' => 'BusinessApplication',

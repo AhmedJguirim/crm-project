@@ -24,8 +24,8 @@ it('serves a legal page to a guest', function (string $route, string $heading, s
         ->and($html)->toContain('href="'.route('privacy').'"')
         ->and($html)->toContain('href="'.route('terms').'"');
 })->with([
-    'privacy' => ['privacy', 'Privacy Policy', 'Privacy Policy — CRM', 'Who we are'],
-    'terms' => ['terms', 'Terms of Service', 'Terms of Service — CRM', 'The service'],
+    'privacy' => ['privacy', 'Privacy Policy', 'Privacy Policy — Iterpipe', 'Who we are'],
+    'terms' => ['terms', 'Terms of Service', 'Terms of Service — Iterpipe', 'The service'],
 ]);
 
 it('serves the legal pages to a logged-in user without a redirect', function () {
@@ -48,7 +48,11 @@ it('keeps the agreed facts in the draft text', function () {
     expect($privacy)->toContain('Last updated:', 'OVH', 'XSRF-TOKEN', 'processor')
         ->and($terms)->toContain('Last updated:', 'Art. 28')
         ->and($privacy)->not->toMatch('/^# /m')
-        ->and($terms)->not->toMatch('/^# /m');
+        ->and($terms)->not->toMatch('/^# /m')
+        ->and($privacy)->toContain(':app_name')
+        ->and($terms)->toContain(':app_name')
+        ->and($privacy)->not->toMatch('/\bCRM\b/')
+        ->and($terms)->not->toMatch('/\bCRM\b/');
 });
 
 it('links the legal pages from the landing page and keeps its own anchors', function () {

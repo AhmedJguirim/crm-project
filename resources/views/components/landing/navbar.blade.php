@@ -11,7 +11,7 @@
 <header data-landing-navbar data-scrolled="false" class="group fixed inset-x-0 top-0 z-50">
     <nav aria-label="Main" class="landing-container pt-4">
         <div class="flex items-center justify-between gap-3 rounded-full border border-white/60 bg-white/80 px-4 py-3 shadow-lg shadow-primary-950/5 backdrop-blur-lg transition-shadow duration-300 group-data-[scrolled=true]:shadow-xl group-data-[scrolled=true]:shadow-primary-950/10 md:px-6 dark:border-white/10 dark:bg-gray-950/80">
-            <a href="{{ route('home') }}" class="rounded-md text-lg font-black tracking-tight {{ $ring }}">CRM</a>
+            <a href="{{ route('home') }}" class="rounded-md text-lg font-black tracking-tight {{ $ring }}">{{ config('app.name') }}</a>
 
             <div class="hidden items-center gap-8 lg:flex">
                 <a href="#features" class="{{ $desktopLink }}">Features</a>
@@ -53,7 +53,7 @@
 
 <div id="mobile-menu" role="dialog" aria-modal="true" aria-label="Menu" data-open="false" class="invisible fixed inset-y-0 end-0 z-50 flex w-full max-w-xs translate-x-full flex-col bg-white p-6 opacity-0 shadow-2xl transition-[opacity,translate,visibility] duration-200 ease-out data-[open=true]:visible data-[open=true]:translate-x-0 data-[open=true]:opacity-100 motion-reduce:transition-none lg:hidden dark:bg-gray-950">
     <div class="mb-6 flex items-center justify-between">
-        <span class="text-lg font-black tracking-tight">CRM</span>
+        <span class="text-lg font-black tracking-tight">{{ config('app.name') }}</span>
         <button type="button" data-menu-close aria-label="Close menu" class="inline-flex h-11 w-11 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-700 dark:border-white/10 dark:bg-gray-900 dark:text-gray-200 {{ $ring }}">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="h-6 w-6" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />

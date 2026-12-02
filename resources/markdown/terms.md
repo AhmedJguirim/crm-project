@@ -1,10 +1,10 @@
 Last updated: 6 November 2026
 
-By creating an account or using CRM you agree to these terms. Our [Privacy Policy](/privacy) explains how we handle personal data.
+By creating an account or using :app_name you agree to these terms. Our [Privacy Policy](/privacy) explains how we handle personal data.
 
 ## The service
 
-CRM is a customer relationship management tool for freelancers, consultants and small teams, provided by [OWNER: legal name].
+:app_name is a customer relationship management tool for freelancers, consultants and small teams, provided by [OWNER: legal name].
 
 ## Your account
 
@@ -14,13 +14,13 @@ CRM is a customer relationship management tool for freelancers, consultants and 
 
 ## Your data
 
-- You keep ownership of everything you enter in CRM.
+- You keep ownership of everything you enter in :app_name.
 - You are the controller of the personal data of your contacts and must have a legal basis to store it.
 - You can export your data at any time.
 
 ## Data processing (GDPR Art. 28)
 
-For the personal data you enter in CRM, you are the controller and we are the processor.
+For the personal data you enter in :app_name, you are the controller and we are the processor.
 
 - We process this data only on your documented instructions, that is to run the service.
 - Our staff are bound by confidentiality.
@@ -32,7 +32,7 @@ For the personal data you enter in CRM, you are the controller and we are the pr
 
 ## Acceptable use
 
-Do not use CRM for unlawful content, spam or attacks, do not scrape it, and do not try to access the data of other organizations.
+Do not use :app_name for unlawful content, spam or attacks, do not scrape it, and do not try to access the data of other organizations.
 
 ## Price
 
@@ -40,7 +40,7 @@ Do not use CRM for unlawful content, spam or attacks, do not scrape it, and do n
 
 ## Availability
 
-CRM is provided "as is". We do not guarantee uptime and maintenance windows are possible.
+:app_name is provided "as is". We do not guarantee uptime and maintenance windows are possible.
 
 ## Liability
 
