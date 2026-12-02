@@ -1,13 +1,17 @@
 <?php
 
+use App\Enums\MailPriority;
 use App\Enums\OrganizationRole;
 use App\Filament\Pages\Tenancy\OrganizationMembers;
 use App\Filament\Pages\Tenancy\RegisterOrganization;
 use App\Livewire\Tenancy\InvitationsList;
+use App\Mail\OrganizationInvitationMail;
 use App\Models\Organization;
 use App\Models\OrganizationInvite;
 use App\Models\User;
+use App\Support\Mail\MailBudget;
 use App\Support\Tenancy\InvitationLimits;
+use Carbon\CarbonImmutable;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Filament\Notifications\Notification;
@@ -500,5 +504,77 @@ describe('organizations per user', function () {
 
         expect(DB::transactionLevel())->toBe($levelBefore)
             ->and(Organization::query()->where('name', 'Eleventh')->exists())->toBeFalse();
+    });
+});
+
+describe('global mail budget', function () {
+    beforeEach(function () {
+        $this->travelTo(CarbonImmutable::parse('2026-12-02 10:30:00', 'UTC'));
+    });
+
+    test('inviting still works between 80 and 100 percent of the budget', function () {
+        config(['mail.budget.daily' => 10]);
+
+        foreach (range(1, 9) as $ignored) {
+            MailBudget::claim(MailPriority::Critical);
+        }
+
+        limitsInvite($this->acme, 'ninety@example.com')->assertNotified('Invitation sent');
+
+        expect(OrganizationInvite::query()->where('email', 'ninety@example.com')->exists())->toBeTrue();
+        Mail::assertQueued(OrganizationInvitationMail::class);
+    });
+
+    test('inviting is refused with a plain message and nothing is written', function () {
+        config(['mail.budget.daily' => 2]);
+        MailBudget::claim(MailPriority::Critical);
+        MailBudget::claim(MailPriority::Critical);
+
+        limitsInvite($this->acme, 'late@example.com')
+            ->assertNotified(Notification::make()->danger()->title('Too many invitations')->body('The app has reached its email limit for today. Try again after midnight UTC.'));
+
+        expect(OrganizationInvite::query()->where('email', 'late@example.com')->exists())->toBeFalse()
+            ->and(RateLimiter::attempts("invitations:organization:{$this->acme->id}"))->toBe(0)
+            ->and(RateLimiter::attempts("invitations:user:{$this->owner->id}"))->toBe(0);
+        Mail::assertNothingQueued();
+    });
+
+    test('inviting works while the budget has room', function () {
+        config(['mail.budget.daily' => 5, 'mail.budget.hourly' => 5]);
+        MailBudget::claim(MailPriority::Critical);
+
+        limitsInvite($this->acme, 'room@example.com')->assertNotified('Invitation sent');
+
+        expect(OrganizationInvite::query()->where('email', 'room@example.com')->exists())->toBeTrue();
+    });
+
+    test('an hourly budget that is spent refuses with the hourly text', function () {
+        config(['mail.budget.hourly' => 1]);
+        MailBudget::claim(MailPriority::Critical);
+
+        limitsInvite($this->acme, 'late@example.com')
+            ->assertNotified(Notification::make()->danger()->title('Too many invitations')->body('The app has reached its email limit for this hour. Try again in an hour.'));
+    });
+
+    test('resending is refused and the resend cooldown is given back', function () {
+        config(['mail.budget.hourly' => 1]);
+        MailBudget::claim(MailPriority::Critical);
+        Filament::setTenant($this->acme);
+        $invite = OrganizationInvite::factory()->withToken('o'.str_repeat('b', 63))->create([
+            'organization_id' => $this->acme->id,
+            'email' => 'pending@example.com',
+            'invited_by' => $this->owner->id,
+        ]);
+        $before = $invite->fresh();
+
+        Livewire::test(InvitationsList::class)
+            ->callAction(TestAction::make('resend')->table($invite))
+            ->assertNotified(Notification::make()->danger()->title('Too many invitations')->body('The app has reached its email limit for this hour. Try again in an hour.'));
+
+        $after = $invite->fresh();
+        expect($after->token_hash)->toBe($before->token_hash)
+            ->and($after->expires_at->equalTo($before->expires_at))->toBeTrue()
+            ->and(RateLimiter::attempts("invitations:resend:{$invite->id}"))->toBe(0);
+        Mail::assertNothingQueued();
     });
 });

@@ -3,6 +3,7 @@
 namespace App\Support\Mail;
 
 use Illuminate\Events\Dispatcher;
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Mail\SendQueuedMailable;
 use Illuminate\Notifications\Events\NotificationFailed;
@@ -11,8 +12,9 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Writes one line to the daily `mail` log per sent mail (`mail.sent`) and per failed attempt (`mail.failed`): the
- * mailable or notification class, the default mailer, the Message-ID (sent) or the exception class (failed). It never
+ * Writes one line to the daily `mail` log per sent mail (`mail.sent`), per failed attempt (`mail.failed`) and per mail
+ * the global send budget refused (`mail.skipped`, FEAT-184): the mailable or notification class, the default mailer,
+ * the Message-ID (sent), the exception class (failed) or the priority and budget window (skipped). It never
  * holds an address, a subject, a body, a token or the exception message (SMTP errors quote the address), and a logging
  * failure is reported but never thrown, so a mail that left the server is never retried because of its log line.
  */
@@ -26,10 +28,48 @@ class MailEventSubscriber
     public function subscribe(Dispatcher $events): array
     {
         return [
+            MessageSending::class => 'handleMessageSending',
             MessageSent::class => 'handleMessageSent',
             NotificationFailed::class => 'handleNotificationFailed',
             JobExceptionOccurred::class => 'handleJobExceptionOccurred',
         ];
+    }
+
+    /**
+     * Counts the mail against the global send budget and cancels the send (returning false) when its priority is over
+     * budget; the mail is skipped, never retried, and leaves one `mail.skipped` line without address. It must return
+     * null, never true, when the mail may go: the dispatcher stops at the first non-null answer. A cache failure lets
+     * the mail go.
+     */
+    public function handleMessageSending(MessageSending $event): ?bool
+    {
+        try {
+            $class = $event->data['__laravel_mailable'] ?? $event->data['__laravel_notification'] ?? 'unknown';
+            $class = is_string($class) ? $class : 'unknown';
+            $priority = MailBudget::priorityOf($class);
+            $window = MailBudget::claim($priority);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return null;
+        }
+
+        if ($window === null) {
+            return null;
+        }
+
+        try {
+            Log::channel(self::CHANNEL)->notice('mail.skipped', [
+                'mail' => $class,
+                'mailer' => (string) config('mail.default'),
+                'priority' => $priority->value,
+                'window' => $window,
+            ]);
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+
+        return false;
     }
 
     public function handleMessageSent(MessageSent $event): void

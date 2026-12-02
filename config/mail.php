@@ -116,4 +116,20 @@ return [
         'name' => env('MAIL_FROM_NAME', 'Iterpipe'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Global Send Budget (FEAT-184)
+    |--------------------------------------------------------------------------
+    |
+    | Maximum mails the app sends per UTC day and per UTC hour, set below the
+    | relay's quota. Security mail is always sent, task mail stops at 80 % of a
+    | budget and the rest at 100 %. 0 (or empty) means no budget for that window.
+    |
+    */
+
+    'budget' => [
+        'daily' => (int) (env('MAIL_DAILY_BUDGET') ?: 0),
+        'hourly' => (int) (env('MAIL_HOURLY_BUDGET') ?: 0),
+    ],
+
 ];

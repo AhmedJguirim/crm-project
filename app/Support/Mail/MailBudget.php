@@ -1,0 +1,155 @@
+<?php
+
+namespace App\Support\Mail;
+
+use App\Enums\MailPriority;
+use App\Mail\OrganizationInvitationMail;
+use App\Notifications\AccountSecurityNotification;
+use App\Notifications\ConfirmNewEmailAddress;
+use App\Notifications\DiskSpaceAlertNotification;
+use App\Notifications\QueuedResetPassword;
+use App\Notifications\QueuedVerifyEmail;
+use App\Notifications\QueueWaitAlertNotification;
+use App\Notifications\SecurityOwnerAlertNotification;
+use App\Notifications\TaskDailyDigestNotification;
+use App\Notifications\TaskDueSoonNotification;
+use App\Notifications\TaskOverdueNotification;
+use Illuminate\Support\Facades\RateLimiter;
+
+/**
+ * The global send budget (FEAT-184): how many mails the app sends per UTC day and per UTC hour, set with
+ * `MAIL_DAILY_BUDGET` / `MAIL_HOURLY_BUDGET` below the relay's quota (0 = no budget for that window, which is then
+ * neither counted nor checked). Every mail class has a priority: Critical (security and sign-in mail) is counted but
+ * never refused, Standard (invitations and any unclassified mail) is refused once a budget is spent, Low (task mail)
+ * is refused from 80 % of a budget. The windows are fixed UTC calendar windows. Counters live in the cache through the
+ * RateLimiter and are incremented first, then compared with the limit, so parallel workers cannot pass the same count;
+ * a refused claim gives back what it counted. A mail that fails at the transport after being counted is not given back.
+ */
+final class MailBudget
+{
+    public const int LOW_PRIORITY_PERCENT = 80;
+
+    private const int DAILY_TTL_SECONDS = 172800;
+
+    private const int HOURLY_TTL_SECONDS = 7200;
+
+    /**
+     * Every mail class the app sends and its priority; a class missing here is Standard, and a test fails when a new
+     * class in `app/Notifications` or `app/Mail` is not listed.
+     *
+     * @var array<class-string, MailPriority>
+     */
+    public const array PRIORITIES = [
+        QueuedVerifyEmail::class => MailPriority::Critical,
+        ConfirmNewEmailAddress::class => MailPriority::Critical,
+        QueuedResetPassword::class => MailPriority::Critical,
+        AccountSecurityNotification::class => MailPriority::Critical,
+        SecurityOwnerAlertNotification::class => MailPriority::Critical,
+        DiskSpaceAlertNotification::class => MailPriority::Critical,
+        QueueWaitAlertNotification::class => MailPriority::Critical,
+        OrganizationInvitationMail::class => MailPriority::Standard,
+        TaskDueSoonNotification::class => MailPriority::Low,
+        TaskOverdueNotification::class => MailPriority::Low,
+        TaskDailyDigestNotification::class => MailPriority::Low,
+    ];
+
+    public static function priorityOf(string $mailClass): MailPriority
+    {
+        return self::PRIORITIES[$mailClass] ?? MailPriority::Standard;
+    }
+
+    /**
+     * Counts one mail of this priority in every window that has a budget, unless one is over its limit. Each counter
+     * is incremented first and the returned count compared, so a refused call gives back what it counted.
+     *
+     * @return string|null the refused window (`daily` before `hourly`), null when the mail was counted and may go
+     */
+    public static function claim(MailPriority $priority): ?string
+    {
+        $incremented = [];
+
+        foreach (self::windows() as $window => $budget) {
+            $key = self::key($window);
+            $ttl = self::ttl($window);
+            $count = RateLimiter::increment($key, $ttl);
+            $incremented[] = [$key, $ttl];
+            $limit = self::limit($priority, $budget);
+
+            if ($limit !== null && $count > $limit) {
+                foreach ($incremented as [$incrementedKey, $incrementedTtl]) {
+                    RateLimiter::decrement($incrementedKey, $incrementedTtl);
+                }
+
+                return $window;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Reads the counters without writing: the window in which the next mail of this priority would be refused.
+     *
+     * @return string|null `daily`, `hourly`, or null when there is room
+     */
+    public static function roomFor(MailPriority $priority): ?string
+    {
+        foreach (self::windows() as $window => $budget) {
+            $limit = self::limit($priority, $budget);
+
+            if ($limit !== null && RateLimiter::attempts(self::key($window)) >= $limit) {
+                return $window;
+            }
+        }
+
+        return null;
+    }
+
+    public static function refusalMessage(string $window): string
+    {
+        return $window === 'daily'
+            ? 'The app has reached its email limit for today. Try again after midnight UTC.'
+            : 'The app has reached its email limit for this hour. Try again in an hour.';
+    }
+
+    /**
+     * @return array<string, int> the windows that have a positive budget, `daily` first
+     */
+    private static function windows(): array
+    {
+        $windows = [];
+
+        foreach (['daily', 'hourly'] as $window) {
+            $budget = (int) config("mail.budget.{$window}");
+
+            if ($budget > 0) {
+                $windows[$window] = $budget;
+            }
+        }
+
+        return $windows;
+    }
+
+    private static function limit(MailPriority $priority, int $budget): ?int
+    {
+        return match ($priority) {
+            MailPriority::Critical => null,
+            MailPriority::Standard => $budget,
+            MailPriority::Low => intdiv($budget * self::LOW_PRIORITY_PERCENT, 100),
+        };
+    }
+
+    private static function key(string $window): string
+    {
+        $now = now()->utc();
+
+        return $window === 'daily'
+            ? 'mail-budget:daily:'.$now->format('Y-m-d')
+            : 'mail-budget:hourly:'.$now->format('Y-m-d\TH');
+    }
+
+    private static function ttl(string $window): int
+    {
+        return $window === 'daily' ? self::DAILY_TTL_SECONDS : self::HOURLY_TTL_SECONDS;
+    }
+}

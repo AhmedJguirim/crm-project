@@ -2,9 +2,11 @@
 
 namespace App\Support\Tenancy;
 
+use App\Enums\MailPriority;
 use App\Models\Organization;
 use App\Models\OrganizationInvite;
 use App\Models\User;
+use App\Support\Mail\MailBudget;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
@@ -28,12 +30,20 @@ final class InvitationLimits
     /**
      * Counts one invitation mail (new or resent) against the organization and the user, unless a cap is reached.
      * Each counter is incremented first and the returned count is compared, so parallel requests never pass on the
-     * same count. A refused call gives back what it counted.
+     * same count. A refused call gives back what it counted. Before anything is counted, the global mail budget is
+     * peeked (FEAT-184): while it is spent for invitations the call is refused with the budget's own text, so no
+     * invitation is created whose mail would be skipped.
      *
      * @return string|null the text to show when the mail is refused, null when it was counted
      */
     public static function claim(Organization $organization, User $user): ?string
     {
+        $window = MailBudget::roomFor(MailPriority::Standard);
+
+        if ($window !== null) {
+            return MailBudget::refusalMessage($window);
+        }
+
         $organizationKey = self::organizationKey($organization);
         $userKey = self::userKey($user);
 
