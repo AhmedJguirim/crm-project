@@ -38,6 +38,13 @@ function envCheckSafeValues(): array
         'LOG_STACK' => 'daily',
         'RESEND_WEBHOOK_SECRET' => 'whsec_prodsecret2026',
         'REDIS_PASSWORD' => 'prod-redis-password',
+        'MAIL_MAILER' => 'smtp',
+        'MAIL_HOST' => 'smtp.relay.example.net',
+        'MAIL_PORT' => '587',
+        'MAIL_REQUIRE_TLS' => 'true',
+        'MAIL_USERNAME' => 'relay-user',
+        'MAIL_PASSWORD' => 'relay-smtp-secret-2026',
+        'MAIL_FROM_ADDRESS' => 'no-reply@iterpipe.com',
     ];
 }
 
@@ -114,7 +121,32 @@ const ENV_CHECK_LINES = [
     'queue_sync' => 'FAIL  QUEUE_CONNECTION is sync: mails, imports and exports then run inside the web request and time out, and mail links follow the address the visitor typed. Set QUEUE_CONNECTION=redis.',
     'long_queue_sync' => 'FAIL  QUEUE_LONG_RUNNING_CONNECTION is sync: imports and exports then run inside the web request and time out. Set QUEUE_LONG_RUNNING_CONNECTION=redis-long.',
     'redis' => 'WARN  REDIS_PASSWORD is empty: make sure Redis only listens on localhost or a private network.',
+    'mail_none_prefix' => 'FAIL  MAIL_MAILER is "',
+    'mail_none_suffix' => '": no mail leaves the server (password resets, invitations, alerts). Set MAIL_MAILER=smtp with your sending service, or its API mailer (resend, postmark, ses).',
+    'mail_url' => 'FAIL  MAIL_URL is set: it overrides MAIL_HOST, MAIL_PORT and the credentials and cannot be checked. Remove it and set MAIL_HOST, MAIL_PORT, MAIL_USERNAME and MAIL_PASSWORD.',
+    'mail_host_prefix' => 'FAIL  MAIL_HOST is "',
+    'mail_host_suffix' => '", a local address: mail would go to a local catcher such as Mailpit, not to your sending service. Set the SMTP host of your sending service.',
+    'mail_credentials' => 'FAIL  MAIL_USERNAME or MAIL_PASSWORD is empty: the sending service refuses unauthenticated mail. Set both from your sending service.',
+    'mail_tls_prefix' => 'FAIL  MAIL_PORT is "',
+    'mail_tls_suffix' => '" without TLS: mail and the SMTP password would cross the network unencrypted. Use port 465, or port 587 with MAIL_REQUIRE_TLS=true.',
+    'mail_key_prefix' => 'FAIL  MAIL_MAILER is ',
+    'mail_key_middle' => ' but ',
+    'mail_key_suffix' => ' is empty: no mail can be sent. Set it from your sending service.',
+    'mail_unsupported_prefix' => 'FAIL  MAIL_MAILER is "',
+    'mail_unsupported_suffix' => '", which this check does not support: use smtp with your sending service, or its API mailer (resend, postmark, ses).',
+    'mail_from' => 'FAIL  MAIL_FROM_ADDRESS is empty or the example address: mail would be refused or land in spam. Set the sender address of your domain, e.g. no-reply@iterpipe.com.',
 ];
+
+function envCheckMailLine(string $kind, string $value, ?string $key = null): string
+{
+    return match ($kind) {
+        'none' => ENV_CHECK_LINES['mail_none_prefix'].$value.ENV_CHECK_LINES['mail_none_suffix'],
+        'host' => ENV_CHECK_LINES['mail_host_prefix'].$value.ENV_CHECK_LINES['mail_host_suffix'],
+        'tls' => ENV_CHECK_LINES['mail_tls_prefix'].$value.ENV_CHECK_LINES['mail_tls_suffix'],
+        'key' => ENV_CHECK_LINES['mail_key_prefix'].$value.ENV_CHECK_LINES['mail_key_middle'].$key.ENV_CHECK_LINES['mail_key_suffix'],
+        'unsupported' => ENV_CHECK_LINES['mail_unsupported_prefix'].$value.ENV_CHECK_LINES['mail_unsupported_suffix'],
+    };
+}
 
 test('a safe production env passes with exactly two lines', function () {
     $dir = envCheckDirectory();
@@ -169,6 +201,31 @@ dataset('env check single failures', [
     'TRUSTED_PROXIES=*' => [['TRUSTED_PROXIES' => '*'], ENV_CHECK_LINES['proxies_star']],
     'TRUSTED_PROXIES list with **' => [['TRUSTED_PROXIES' => '"10.0.0.5, **"'], ENV_CHECK_LINES['proxies_double_star']],
     'TRUSTED_PROXIES first bad item only' => [['TRUSTED_PROXIES' => '10.0.0.5,REMOTE_ADDR,*'], ENV_CHECK_LINES['proxies_remote_addr']],
+    'MAIL_MAILER removed' => [['MAIL_MAILER' => null], envCheckMailLine('none', 'log')],
+    'MAIL_MAILER=log' => [['MAIL_MAILER' => 'log'], envCheckMailLine('none', 'log')],
+    'MAIL_MAILER=ARRAY' => [['MAIL_MAILER' => 'ARRAY'], envCheckMailLine('none', 'array')],
+    'MAIL_MAILER empty' => [['MAIL_MAILER' => ''], envCheckMailLine('none', '')],
+    'MAIL_URL set' => [['MAIL_URL' => 'smtp://u:p@smtp.relay.example.net:587'], ENV_CHECK_LINES['mail_url']],
+    'MAIL_HOST=127.0.0.1' => [['MAIL_HOST' => '127.0.0.1'], envCheckMailLine('host', '127.0.0.1')],
+    'MAIL_HOST removed' => [['MAIL_HOST' => null], envCheckMailLine('host', '127.0.0.1')],
+    'MAIL_HOST=localhost' => [['MAIL_HOST' => 'localhost'], envCheckMailLine('host', 'localhost')],
+    'MAIL_HOST=mailpit' => [['MAIL_HOST' => 'mailpit'], envCheckMailLine('host', 'mailpit')],
+    'MAIL_PASSWORD=null' => [['MAIL_PASSWORD' => 'null'], ENV_CHECK_LINES['mail_credentials']],
+    'MAIL_USERNAME removed' => [['MAIL_USERNAME' => null], ENV_CHECK_LINES['mail_credentials']],
+    'MAIL_USERNAME and MAIL_PASSWORD empty' => [['MAIL_USERNAME' => '', 'MAIL_PASSWORD' => ''], ENV_CHECK_LINES['mail_credentials']],
+    'MAIL_REQUIRE_TLS=false' => [['MAIL_REQUIRE_TLS' => 'false'], envCheckMailLine('tls', '587')],
+    'MAIL_REQUIRE_TLS=enabled' => [['MAIL_REQUIRE_TLS' => 'enabled'], envCheckMailLine('tls', '587')],
+    'MAIL_REQUIRE_TLS=2' => [['MAIL_REQUIRE_TLS' => '2'], envCheckMailLine('tls', '587')],
+    'MAIL_REQUIRE_TLS empty' => [['MAIL_REQUIRE_TLS' => ''], envCheckMailLine('tls', '587')],
+    'MAIL_REQUIRE_TLS removed on port 2525' => [['MAIL_REQUIRE_TLS' => null, 'MAIL_PORT' => '2525'], envCheckMailLine('tls', '2525')],
+    'MAIL_MAILER=resend without key' => [['MAIL_MAILER' => 'resend', 'RESEND_API_KEY' => ''], envCheckMailLine('key', 'resend', 'RESEND_API_KEY')],
+    'MAIL_MAILER=postmark without key' => [['MAIL_MAILER' => 'postmark'], envCheckMailLine('key', 'postmark', 'POSTMARK_API_KEY')],
+    'MAIL_MAILER=ses without secret' => [['MAIL_MAILER' => 'ses', 'AWS_ACCESS_KEY_ID' => 'AKIAEXAMPLE'], envCheckMailLine('key', 'ses', 'AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY')],
+    'MAIL_MAILER=sendmail' => [['MAIL_MAILER' => 'sendmail'], envCheckMailLine('unsupported', 'sendmail')],
+    'MAIL_MAILER=failover' => [['MAIL_MAILER' => 'failover'], envCheckMailLine('unsupported', 'failover')],
+    'MAIL_FROM_ADDRESS removed' => [['MAIL_FROM_ADDRESS' => null], ENV_CHECK_LINES['mail_from']],
+    'MAIL_FROM_ADDRESS example in other case' => [['MAIL_FROM_ADDRESS' => 'Hello@Example.com'], ENV_CHECK_LINES['mail_from']],
+    'MAIL_FROM_ADDRESS empty' => [['MAIL_FROM_ADDRESS' => ''], ENV_CHECK_LINES['mail_from']],
 ]);
 
 it('reports exactly one failure', function (array $changes, string $line) {
@@ -191,7 +248,34 @@ test('queue and proxy settings that are fine give no line', function (array $cha
     'redis-long queue' => [['QUEUE_LONG_RUNNING_CONNECTION' => 'redis-long']],
     'empty proxy list' => [['TRUSTED_PROXIES' => '']],
     'address and range list' => [['TRUSTED_PROXIES' => '10.0.0.0/8,::1']],
+    'MAIL_REQUIRE_TLS=1' => [['MAIL_REQUIRE_TLS' => '1']],
+    'MAIL_REQUIRE_TLS=yes' => [['MAIL_REQUIRE_TLS' => 'yes']],
+    'MAIL_REQUIRE_TLS=ON' => [['MAIL_REQUIRE_TLS' => 'ON']],
+    'MAIL_REQUIRE_TLS=(true)' => [['MAIL_REQUIRE_TLS' => '(true)']],
+    'MAIL_REQUIRE_TLS=TRUE' => [['MAIL_REQUIRE_TLS' => 'TRUE']],
+    'smtp on port 465 without require tls' => [['MAIL_PORT' => '465', 'MAIL_REQUIRE_TLS' => null]],
+    'smtps scheme' => [['MAIL_SCHEME' => 'smtps', 'MAIL_PORT' => '2465', 'MAIL_REQUIRE_TLS' => null]],
+    'resend with a key' => [['MAIL_MAILER' => 'resend', 'RESEND_API_KEY' => 're_live_relaykey_2026']],
+    'postmark with a key' => [['MAIL_MAILER' => 'postmark', 'POSTMARK_API_KEY' => 'pm-live-key-2026']],
+    'ses with both keys' => [['MAIL_MAILER' => 'ses', 'AWS_ACCESS_KEY_ID' => 'AKIAEXAMPLE', 'AWS_SECRET_ACCESS_KEY' => 'aws-secret-2026']],
+    'ses-v2 with both keys' => [['MAIL_MAILER' => 'ses-v2', 'AWS_ACCESS_KEY_ID' => 'AKIAEXAMPLE', 'AWS_SECRET_ACCESS_KEY' => 'aws-secret-2026']],
 ]);
+
+test('a Mailpit env copied to production fails three times', function () {
+    $result = envCheckRun(envCheckDirectory([
+        'MAIL_HOST' => '127.0.0.1',
+        'MAIL_PORT' => '1025',
+        'MAIL_USERNAME' => 'null',
+        'MAIL_PASSWORD' => 'null',
+        'MAIL_REQUIRE_TLS' => null,
+    ]));
+
+    expect($result['code'])->toBe(1)
+        ->and($result['lines'])->toContain(envCheckMailLine('host', '127.0.0.1'))
+        ->and($result['lines'])->toContain(ENV_CHECK_LINES['mail_credentials'])
+        ->and($result['lines'])->toContain(envCheckMailLine('tls', '1025'))
+        ->and(end($result['lines']))->toBe('Production env check: 3 failure(s), 0 warning(s).');
+});
 
 test('development packages are a failure', function () {
     $dir = envCheckDirectory();
@@ -324,6 +408,10 @@ test('secrets are never printed', function () {
         'APP_DEBUG' => 'true',
         'REDIS_PASSWORD' => 'prod-redis-password',
         'RESEND_ROUTES' => 'true',
+        'MAIL_URL' => 'smtp://relay-user:url-secret-2026@smtp.relay.example.net:587',
+        'RESEND_API_KEY' => 're_live_relaykey_2026',
+        'POSTMARK_API_KEY' => 'pm-live-key-2026',
+        'AWS_SECRET_ACCESS_KEY' => 'aws-secret-2026',
     ]);
     File::ensureDirectoryExists($dir.'/vendor/laravel/boost');
 
@@ -334,7 +422,20 @@ test('secrets are never printed', function () {
         ->and($output)->not->toContain('committed-db-password')
         ->and($output)->not->toContain('whsec_prodsecret2026')
         ->and($output)->not->toContain('prod-redis-password')
-        ->and($output)->not->toContain('prod-db-password-2026');
+        ->and($output)->not->toContain('prod-db-password-2026')
+        ->and($output)->not->toContain('relay-smtp-secret-2026')
+        ->and($output)->not->toContain('url-secret-2026')
+        ->and($output)->not->toContain('re_live_relaykey_2026')
+        ->and($output)->not->toContain('pm-live-key-2026')
+        ->and($output)->not->toContain('aws-secret-2026');
+});
+
+test('the mail secrets are not printed when their own check fails', function () {
+    $output = envCheckRun(envCheckDirectory(['MAIL_REQUIRE_TLS' => 'false', 'MAIL_HOST' => 'localhost']))['output'];
+
+    expect($output)->toContain('FAIL')
+        ->and($output)->not->toContain('relay-smtp-secret-2026')
+        ->and($output)->not->toContain('relay-user');
 });
 
 test('the env file is read as text and never executed', function () {

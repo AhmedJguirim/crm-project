@@ -39,7 +39,7 @@ abstract class TestCase extends BaseTestCase
 
         $this->refuseRealMailOrQueue();
         $this->refuseNonTestingDatabase();
-        $this->routeSecurityLogToMemory();
+        $this->routeLogChannelsToMemory();
     }
 
     /**
@@ -198,6 +198,7 @@ abstract class TestCase extends BaseTestCase
             || config('mail.default') !== 'array'
             || filled(config('services.resend.key'))
             || filled(config('resend.api_key'))
+            || filled(config('mail.mailers.smtp.password'))
             || config('queue.default') !== 'sync'
             || config('queue.long_running_connection') !== 'sync';
 
@@ -229,14 +230,16 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
-     * Points the security log at an in-memory handler so no test writes to the developer's storage/logs (BUG-87);
-     * a test that needs a real daily file sets its own temp path.
+     * Points the security and mail logs at an in-memory handler so no test writes to the developer's storage/logs
+     * (BUG-87); a test that needs a real daily file sets its own temp path.
      */
-    private function routeSecurityLogToMemory(): void
+    private function routeLogChannelsToMemory(): void
     {
-        config(['logging.channels.security' => ['driver' => 'monolog', 'handler' => TestHandler::class, 'level' => 'debug']]);
+        foreach (['security', 'mail'] as $channel) {
+            config(['logging.channels.'.$channel => ['driver' => 'monolog', 'handler' => TestHandler::class, 'level' => 'debug']]);
 
-        Log::forgetChannel('security');
+            Log::forgetChannel($channel);
+        }
     }
 
     /**

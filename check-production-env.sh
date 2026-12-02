@@ -6,7 +6,8 @@
 # Output:     one line per finding, "FAIL  ..." or "WARN  ...", then a summary line
 # Exit code:  0 no failure (warnings allowed), 1 at least one failure, 2 no .env file or .env not readable
 # Secrets:    the values of APP_KEY, APP_PREVIOUS_KEYS, DB_PASSWORD, RESEND_WEBHOOK_SECRET and
-#             REDIS_PASSWORD are never printed. The .env file is read as text, never sourced.
+#             REDIS_PASSWORD, MAIL_PASSWORD, MAIL_URL, RESEND_API_KEY, POSTMARK_API_KEY and
+#             AWS_SECRET_ACCESS_KEY are never printed. The .env file is read as text, never sourced.
 set -u
 
 dir=${1:-.}
@@ -306,6 +307,59 @@ if is_set TRUSTED_PROXIES; then
                 ;;
         esac
     done
+fi
+
+# 16
+mailer=$(lower "$(value_or_default MAIL_MAILER log)")
+case $mailer in
+    log|array|'')
+        fail "MAIL_MAILER is \"$mailer\": no mail leaves the server (password resets, invitations, alerts). Set MAIL_MAILER=smtp with your sending service, or its API mailer (resend, postmark, ses)."
+        ;;
+    smtp)
+        if ! is_off "$(value_or_default MAIL_URL "")"; then
+            fail "MAIL_URL is set: it overrides MAIL_HOST, MAIL_PORT and the credentials and cannot be checked. Remove it and set MAIL_HOST, MAIL_PORT, MAIL_USERNAME and MAIL_PASSWORD."
+        else
+            mail_host=$(value_or_default MAIL_HOST 127.0.0.1)
+            case $(lower "$mail_host") in
+                ''|localhost|127.*|0.0.0.0|::1|'[::1]'|*.test|*.local|*.localhost|mailpit)
+                    fail "MAIL_HOST is \"$mail_host\", a local address: mail would go to a local catcher such as Mailpit, not to your sending service. Set the SMTP host of your sending service."
+                    ;;
+            esac
+            if is_off "$(value_or_default MAIL_USERNAME "")" || is_off "$(value_or_default MAIL_PASSWORD "")"; then
+                fail "MAIL_USERNAME or MAIL_PASSWORD is empty: the sending service refuses unauthenticated mail. Set both from your sending service."
+            fi
+            mail_port=$(value_or_default MAIL_PORT 2525)
+            case $(lower "$(value_or_default MAIL_REQUIRE_TLS false)") in
+                true|'(true)'|1|on|yes) mail_tls_required=1 ;;
+                *) mail_tls_required=0 ;;
+            esac
+            if [ "$mail_port" != "465" ] && [ "$(lower "$(value_or_default MAIL_SCHEME "")")" != "smtps" ] && [ "$mail_tls_required" = 0 ]; then
+                fail "MAIL_PORT is \"$mail_port\" without TLS: mail and the SMTP password would cross the network unencrypted. Use port 465, or port 587 with MAIL_REQUIRE_TLS=true."
+            fi
+        fi
+        ;;
+    resend)
+        if is_off "$(value_or_default RESEND_API_KEY "")"; then
+            fail "MAIL_MAILER is resend but RESEND_API_KEY is empty: no mail can be sent. Set it from your sending service."
+        fi
+        ;;
+    postmark)
+        if is_off "$(value_or_default POSTMARK_API_KEY "")"; then
+            fail "MAIL_MAILER is postmark but POSTMARK_API_KEY is empty: no mail can be sent. Set it from your sending service."
+        fi
+        ;;
+    ses|ses-v2)
+        if is_off "$(value_or_default AWS_ACCESS_KEY_ID "")" || is_off "$(value_or_default AWS_SECRET_ACCESS_KEY "")"; then
+            fail "MAIL_MAILER is $mailer but AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY is empty: no mail can be sent. Set it from your sending service."
+        fi
+        ;;
+    *)
+        fail "MAIL_MAILER is \"$mailer\", which this check does not support: use smtp with your sending service, or its API mailer (resend, postmark, ses)."
+        ;;
+esac
+mail_from=$(lower "$(value_or_default MAIL_FROM_ADDRESS hello@example.com)")
+if [ -z "$mail_from" ] || [ "$mail_from" = "hello@example.com" ]; then
+    fail "MAIL_FROM_ADDRESS is empty or the example address: mail would be refused or land in spam. Set the sender address of your domain, e.g. no-reply@iterpipe.com."
 fi
 
 if [ "$failures" -eq 0 ] && [ "$warnings" -eq 0 ]; then

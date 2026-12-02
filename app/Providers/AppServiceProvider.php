@@ -19,6 +19,7 @@ use App\Support\Livewire\RefuseMistypedCallArguments;
 use App\Support\Livewire\RefuseMistypedPropertyUpdates;
 use App\Support\Livewire\RefuseSubKeysBelowSnapshotStrings;
 use App\Support\Livewire\RefuseSubKeyUpdatesOfScalars;
+use App\Support\Mail\MailEventSubscriber;
 use App\Support\Security\LoginLimits;
 use App\Support\Security\QueueWaitAlert;
 use App\Support\Security\SecurityEventSubscriber;
@@ -137,6 +138,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureFileUploads();
         $this->configureRepeaters();
         $this->configureSecurityLog();
+        $this->configureMailLog();
         $this->configureLoginLimits();
         $this->configureUploadRateLimiting();
         $this->configureInvoicePdfRateLimiting();
@@ -151,6 +153,14 @@ class AppServiceProvider extends ServiceProvider
     protected function configureSecurityLog(): void
     {
         Event::subscribe(SecurityEventSubscriber::class);
+    }
+
+    /**
+     * Every mail sent or failed writes one line without recipient, subject or error text to the `mail` log (FEAT-174).
+     */
+    protected function configureMailLog(): void
+    {
+        Event::subscribe(MailEventSubscriber::class);
     }
 
     /**

@@ -1,7 +1,9 @@
 <?php
 
 use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Monolog\Handler\TestHandler;
 
 test('the test configuration is the array mailer and sync queues', function () {
     expect(config('mail.default'))->toBe('array')
@@ -10,6 +12,36 @@ test('the test configuration is the array mailer and sync queues', function () {
         ->and(config('resend.api_key'))->toBeNull()
         ->and(config('queue.default'))->toBe('sync')
         ->and(config('queue.long_running_connection'))->toBe('sync');
+});
+
+test('the SMTP mailer has a 15 second timeout and opportunistic TLS by default', function () {
+    $transport = Mail::mailer('smtp')->getSymfonyTransport();
+
+    expect(config('mail.mailers.smtp.timeout'))->toBe(15)
+        ->and(config('mail.mailers.smtp.require_tls'))->toBeFalse()
+        ->and($transport->getStream()->getTimeout())->toBe(15.0)
+        ->and($transport->isTlsRequired())->toBeFalse();
+});
+
+test('an empty MAIL_TIMEOUT falls back to 15 seconds, not 0', function (string $value, int $expected) {
+    putenv('MAIL_TIMEOUT='.$value);
+
+    try {
+        expect((require config_path('mail.php'))['mailers']['smtp']['timeout'])->toBe($expected);
+    } finally {
+        putenv('MAIL_TIMEOUT');
+    }
+})->with([['', 15], ['30', 30]]);
+
+test('MAIL_REQUIRE_TLS turns required TLS on', function () {
+    config(['mail.mailers.smtp.require_tls' => true]);
+    Mail::purge('smtp');
+
+    expect(Mail::mailer('smtp')->getSymfonyTransport()->isTlsRequired())->toBeTrue();
+});
+
+test('the mail log channel is in memory during a test', function () {
+    expect(Log::channel('mail')->getLogger()->getHandlers()[0])->toBeInstanceOf(TestHandler::class);
 });
 
 test('a mail sent in a test lands in the array transport', function () {
@@ -31,6 +63,7 @@ test('phpunit.xml forces the safe values', function () {
 
     expect($forced['MAIL_MAILER'])->toBe(['array', 'true'])
         ->and($forced['RESEND_API_KEY'])->toBe(['(null)', 'true'])
+        ->and($forced['MAIL_PASSWORD'])->toBe(['(null)', 'true'])
         ->and($forced['QUEUE_CONNECTION'])->toBe(['sync', 'true'])
         ->and($forced['QUEUE_LONG_RUNNING_CONNECTION'])->toBe(['sync', 'true']);
 });
@@ -45,6 +78,7 @@ test('the base test case refuses to run with a real mailer, a Resend key or a re
     'a real mailer' => [fn () => config(['mail.default' => 'resend'])],
     'a services Resend key' => [fn () => config(['services.resend.key' => 're_live_key'])],
     'a Resend package key' => [fn () => config(['resend.api_key' => 're_live_key'])],
+    'an SMTP password' => [fn () => config(['mail.mailers.smtp.password' => 'relay-smtp-secret'])],
     'a redis queue' => [fn () => config(['queue.default' => 'redis'])],
     'a redis long running queue' => [fn () => config(['queue.long_running_connection' => 'redis-long'])],
 ]);

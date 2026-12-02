@@ -127,6 +127,11 @@ describe('horizon configuration', function () {
             ->and(horizonSupervisors()['supervisor-default']['connection'])->toBe('redis');
     });
 
+    it('makes retries on the default supervisor wait 60 then 300 seconds', function () {
+        expect(horizonSupervisors()['supervisor-default']['backoff'])->toBe([60, 300])
+            ->and(horizonSupervisors()['supervisor-default']['tries'])->toBe(3);
+    });
+
     it('never uses redis for the long jobs in the tests', function () {
         expect(config('queue.long_running_connection'))->toBe('sync');
     });
