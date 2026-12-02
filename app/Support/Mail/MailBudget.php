@@ -3,6 +3,7 @@
 namespace App\Support\Mail;
 
 use App\Enums\MailPriority;
+use App\Mail\InvoiceMail;
 use App\Mail\OrganizationInvitationMail;
 use App\Notifications\AccountSecurityNotification;
 use App\Notifications\ConfirmNewEmailAddress;
@@ -54,6 +55,7 @@ final class MailBudget
         QueueWaitAlertNotification::class => MailPriority::Critical,
         MailBudgetAlertNotification::class => MailPriority::Critical,
         OrganizationInvitationMail::class => MailPriority::Standard,
+        InvoiceMail::class => MailPriority::Standard,
         TaskDueSoonNotification::class => MailPriority::Low,
         TaskOverdueNotification::class => MailPriority::Low,
         TaskDailyDigestNotification::class => MailPriority::Low,

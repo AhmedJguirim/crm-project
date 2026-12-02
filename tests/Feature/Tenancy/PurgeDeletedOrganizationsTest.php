@@ -2,6 +2,7 @@
 
 use App\Enums\OrganizationRole;
 use App\Models\Organization;
+use App\Models\OutboundEmail;
 use App\Models\User;
 use App\Support\UserFiles;
 use Illuminate\Console\Scheduling\Event;
@@ -153,4 +154,17 @@ it('is scheduled daily at 03:25 without overlapping', function () {
     expect($events)->toHaveCount(1)
         ->and($events->first()->expression)->toBe('25 3 * * *')
         ->and($events->first()->withoutOverlapping)->toBeTrue();
+});
+
+it('removes the sent-mail ledger of the purged organization and keeps the other one', function () {
+    OutboundEmail::factory()->sent()->create(['organization_id' => $this->acme->id, 'sender_id' => $this->olga->id]);
+    OutboundEmail::factory()->create(['organization_id' => $this->acme->id]);
+    $kept = OutboundEmail::factory()->sent()->create(['organization_id' => $this->globex->id]);
+
+    $this->travelTo('2026-12-01 09:00:00');
+
+    $this->artisan('organizations:purge')->expectsOutputToContain('Purged 1 organization.')->assertSuccessful();
+
+    expect(DB::table('outbound_emails')->where('organization_id', $this->acme->id)->count())->toBe(0)
+        ->and(DB::table('outbound_emails')->pluck('id')->all())->toBe([$kept->id]);
 });

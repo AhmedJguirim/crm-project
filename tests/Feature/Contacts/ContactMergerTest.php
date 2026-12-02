@@ -19,6 +19,7 @@ use App\Models\CustomField;
 use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\Organization;
+use App\Models\OutboundEmail;
 use App\Models\Segment;
 use App\Models\Tag;
 use App\Models\Task;
@@ -50,6 +51,7 @@ function mergeWorldState(Contact ...$contacts): array
         'deals' => Deal::withoutGlobalScopes()->orderBy('id')->pluck('contact_id', 'id')->all(),
         'tasks' => Task::withTrashed()->withoutGlobalScopes()->orderBy('id')->pluck('contact_id', 'id')->all(),
         'invoices' => Invoice::withoutGlobalScopes()->orderBy('id')->pluck('contact_id', 'id')->all(),
+        'outbound_emails' => OutboundEmail::withoutGlobalScopes()->orderBy('id')->pluck('contact_id', 'id')->all(),
         'tag_links' => DB::table('contact_tag')->orderBy('contact_id')->orderBy('tag_id')->get()->map(fn (object $row): array => (array) $row)->all(),
         'company_links' => DB::table('company_contact')->orderBy('contact_id')->orderBy('company_id')->get()->map(fn (object $row): array => [$row->contact_id, $row->company_id])->all(),
     ];
@@ -144,6 +146,29 @@ describe('linked rows', function () {
 
         expect($bystanderActivity->fresh()->contact_id)->toBe($bystander->id)
             ->and($foreignActivity->fresh()->contact_id)->toBe($foreignContactId);
+    });
+
+    it('repoints the sent-mail ledger to the survivor and keeps the address that was mailed', function () {
+        $sent = OutboundEmail::factory()->sent()->create(['organization_id' => $this->org->id, 'contact_id' => $this->loser->id, 'recipient_email' => 'ada.l@acme.test']);
+        $queued = OutboundEmail::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->loser->id, 'recipient_email' => 'ada.l@acme.test']);
+        $own = OutboundEmail::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->survivor->id, 'recipient_email' => 'ada@acme.test']);
+        $bystander = Contact::factory()->create(['organization_id' => $this->org->id]);
+        $bystanderRow = OutboundEmail::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $bystander->id]);
+        $otherOrg = Organization::factory()->create();
+        $foreignContact = Contact::factory()->create(['organization_id' => $otherOrg->id, 'email' => 'ada.l@acme.test']);
+        $foreignRow = OutboundEmail::factory()->create(['organization_id' => $otherOrg->id, 'contact_id' => $foreignContact->id, 'recipient_email' => 'ada.l@acme.test']);
+
+        ($this->merge)();
+
+        expect($sent->fresh()->contact_id)->toBe($this->survivor->id)
+            ->and($queued->fresh()->contact_id)->toBe($this->survivor->id)
+            ->and($sent->fresh()->recipient_email)->toBe('ada.l@acme.test')
+            ->and($queued->fresh()->recipient_email)->toBe('ada.l@acme.test')
+            ->and($own->fresh()->contact_id)->toBe($this->survivor->id)
+            ->and($bystanderRow->fresh()->contact_id)->toBe($bystander->id)
+            ->and($foreignRow->fresh()->contact_id)->toBe($foreignContact->id)
+            ->and(Contact::withTrashed()->find($this->loser->id)->merge_snapshot['moved']['outbound_emails'])
+            ->toBe(collect([$sent->id, $queued->id])->sort()->values()->all());
     });
 
     it('makes tags and companies a union without duplicates', function () {
@@ -326,6 +351,7 @@ describe('the loser', function () {
                     'deals' => [$deal->id],
                     'tasks' => collect([$task->id, $trashedTask->id])->sort()->values()->all(),
                     'invoices' => [$invoice->id],
+                    'outbound_emails' => [],
                 ],
                 'added_to_survivor' => ['tags' => [$tag->id], 'companies' => [$company->id]],
             ]);

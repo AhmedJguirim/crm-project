@@ -5,6 +5,7 @@ use App\Enums\OrganizationRole;
 use App\Livewire\Tenancy\InvitationsList;
 use App\Models\Organization;
 use App\Models\OrganizationInvite;
+use App\Models\OutboundEmail;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
@@ -128,6 +129,7 @@ it('reports the counts and a second run deletes nothing', function () {
         ->expectsOutputToContain('Deleted 0 finished invitations.')
         ->expectsOutputToContain('Deleted 0 unread notifications older than 90 days.')
         ->expectsOutputToContain('Deleted 0 expired pending invitations.')
+        ->expectsOutputToContain('Deleted 0 sent-mail ledger rows older than 24 months.')
         ->assertSuccessful();
 });
 
@@ -242,6 +244,7 @@ it('a second run deletes no unread notification and no pending invitation', func
     $this->artisan('records:prune')
         ->expectsOutputToContain('Deleted 0 unread notifications older than 90 days.')
         ->expectsOutputToContain('Deleted 0 expired pending invitations.')
+        ->expectsOutputToContain('Deleted 0 sent-mail ledger rows older than 24 months.')
         ->assertSuccessful();
 });
 
@@ -252,4 +255,30 @@ it('measures an unread notification from created_at, not updated_at', function (
     $this->artisan('records:prune')->assertSuccessful();
 
     expect(DatabaseNotification::query()->whereKey($notification->getKey())->exists())->toBeFalse();
+});
+
+it('prunes the sent-mail ledger after 24 months, across organizations, and keeps the rest', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-12-02 10:00:00 UTC'));
+    $acme = Organization::factory()->create();
+    $globex = Organization::factory()->create();
+
+    $old = collect([$acme, $globex])->map(fn (Organization $organization) => OutboundEmail::factory()->create(['organization_id' => $organization->id, 'created_at' => '2024-12-01 10:00:00']));
+    $recent = collect([$acme, $globex])->map(fn (Organization $organization) => OutboundEmail::factory()->sent()->create(['organization_id' => $organization->id, 'created_at' => '2024-12-03 10:00:00']));
+
+    $this->artisan('records:prune')
+        ->expectsOutputToContain('Deleted 2 sent-mail ledger rows older than 24 months.')
+        ->assertSuccessful();
+
+    expect(OutboundEmail::withoutGlobalScope('organization')->pluck('id')->sort()->values()->all())
+        ->toBe($recent->pluck('id')->sort()->values()->all())
+        ->and(OutboundEmail::withoutGlobalScope('organization')->whereIn('id', $old->pluck('id'))->exists())->toBeFalse();
+});
+
+it('prunes one old ledger row with the singular line', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-12-02 10:00:00 UTC'));
+    OutboundEmail::factory()->create(['created_at' => '2024-12-01 09:59:59']);
+
+    $this->artisan('records:prune')
+        ->expectsOutputToContain('Deleted 1 sent-mail ledger row older than 24 months.')
+        ->assertSuccessful();
 });

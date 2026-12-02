@@ -10,6 +10,7 @@ use App\Models\Contact;
 use App\Models\CustomField;
 use App\Models\Deal;
 use App\Models\Invoice;
+use App\Models\OutboundEmail;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Support\Collection;
@@ -19,7 +20,7 @@ use Illuminate\Support\Facades\Gate;
 /**
  * Merges a contact (the loser) into another contact of the same organization (the survivor).
  *
- * The loser's activities, deals, tasks and invoices are repointed to the survivor one model at a time, so the model
+ * The loser's activities, deals, tasks, invoices and sent-mail ledger rows are repointed to the survivor one model at a time, so the model
  * events keep the segments right; its tags and companies are added to the survivor's. Each field takes the value of the
  * side the caller chose, or else the survivor's, or the loser's when the survivor's is blank. The loser is then
  * soft-deleted with a link to the survivor and a snapshot, and can never be restored (there is no unmerge).
@@ -44,6 +45,7 @@ class ContactMerger
         'contacts.merged_into_id' => 'merge link',
         'deals.contact_id' => 'repoint',
         'invoices.contact_id' => 'repoint',
+        'outbound_emails.contact_id' => 'repoint',
         'tasks.contact_id' => 'repoint',
     ];
 
@@ -200,7 +202,8 @@ class ContactMerger
     }
 
     /**
-     * Moves the loser's activities, deals, tasks (trashed ones too) and invoices to the survivor, one model at a time
+     * Moves the loser's activities, deals, tasks (trashed ones too), invoices and sent-mail ledger rows (their recipient address
+     * stays as it was mailed) to the survivor, one model at a time
      * so the observers run and queue the segment resync.
      *
      * @return array<string, array<int, int>> The ids moved, by kind, in ascending order.
@@ -210,12 +213,13 @@ class ContactMerger
         $organizationId = $survivor->organization_id;
         $moved = [];
 
-        foreach (['activities', 'deals', 'tasks', 'invoices'] as $kind) {
+        foreach (['activities', 'deals', 'tasks', 'invoices', 'outbound_emails'] as $kind) {
             $rows = match ($kind) {
                 'activities' => Activity::forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
                 'deals' => Deal::forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
                 'tasks' => Task::withTrashed()->forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
                 'invoices' => Invoice::forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
+                'outbound_emails' => OutboundEmail::forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
             };
 
             foreach ($rows as $row) {
