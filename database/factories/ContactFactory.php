@@ -17,6 +17,7 @@ class ContactFactory extends Factory
             'organization_id' => Organization::factory(),
             'name' => fake()->name(),
             'email' => fake()->unique()->safeEmail(),
+            'do_not_email' => false,
             'status' => null,
             'phone' => fake()->optional(0.6)->phoneNumber(),
             'lead_source' => null,
@@ -28,6 +29,13 @@ class ContactFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'email' => null,
+        ]);
+    }
+
+    public function doNotEmail(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'do_not_email' => true,
         ]);
     }
 

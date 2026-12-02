@@ -21,6 +21,7 @@ use App\Support\Tenancy\CurrentOrganization;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
@@ -53,6 +54,10 @@ class ContactForm
                         return $rule->where('organization_id', CurrentOrganization::get()->id);
                     })
                     ->validationMessages(['unique' => fn (mixed $state): ?string => static::mergedEmailMessage($state)]),
+
+                Toggle::make('do_not_email')
+                    ->label('Do not email')
+                    ->helperText('The app will refuse to send email to this contact\'s address.'),
 
                 Select::make('status')
                     ->options(ContactStatus::class)

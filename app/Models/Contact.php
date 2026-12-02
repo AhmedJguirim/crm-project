@@ -40,6 +40,7 @@ class Contact extends Model
         'organization_id',
         'name',
         'email',
+        'do_not_email',
         'status',
         'phone',
         'lead_source',
@@ -50,6 +51,7 @@ class Contact extends Model
     protected function casts(): array
     {
         return [
+            'do_not_email' => 'boolean',
             'status' => ContactStatus::class,
             'lead_source' => LeadSource::class,
             'merged_at' => 'datetime',

@@ -24,6 +24,11 @@
                     @else
                         <span class="text-gray-400 dark:text-gray-600">—</span>
                     @endif
+                    @if($record->do_not_email)
+                        <div>
+                            <x-filament::badge color="danger" :icon="\Filament\Support\Icons\Heroicon::OutlinedNoSymbol" class="mt-1">Do not email</x-filament::badge>
+                        </div>
+                    @endif
                 </dd>
             </div>
 

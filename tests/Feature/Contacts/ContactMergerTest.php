@@ -304,6 +304,7 @@ describe('the loser', function () {
                 'loser' => [
                     'name' => 'Ada L.',
                     'email' => 'ada.l@acme.test',
+                    'do_not_email' => false,
                     'phone' => '+33 6 12 34 56 78',
                     'status' => 'active_client',
                     'lead_source' => null,
@@ -313,6 +314,7 @@ describe('the loser', function () {
                 'survivor_before' => [
                     'name' => 'Ada Lovelace',
                     'email' => 'ada@acme.test',
+                    'do_not_email' => false,
                     'phone' => null,
                     'status' => 'lead',
                     'lead_source' => null,

@@ -73,6 +73,7 @@ class ContactMerger
 
             $keep->fill($final['attributes']);
             $keep->custom_field_values = $final['custom_field_values'];
+            $keep->do_not_email = $keep->do_not_email || $drop->do_not_email;
             $keep->save();
 
             ResyncContactSegments::dispatchForContacts($keep->organization_id, [$keep->id, $drop->id]);
@@ -275,6 +276,7 @@ class ContactMerger
         return [
             'name' => $contact->name,
             'email' => $contact->email,
+            'do_not_email' => (bool) $contact->do_not_email,
             'phone' => $contact->phone,
             'status' => $contact->status?->value,
             'lead_source' => $contact->lead_source?->value,
