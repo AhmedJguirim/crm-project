@@ -7,6 +7,7 @@ use App\Mail\OrganizationInvitationMail;
 use App\Notifications\AccountSecurityNotification;
 use App\Notifications\ConfirmNewEmailAddress;
 use App\Notifications\DiskSpaceAlertNotification;
+use App\Notifications\MailBudgetAlertNotification;
 use App\Notifications\QueuedResetPassword;
 use App\Notifications\QueuedVerifyEmail;
 use App\Notifications\QueueWaitAlertNotification;
@@ -14,6 +15,8 @@ use App\Notifications\SecurityOwnerAlertNotification;
 use App\Notifications\TaskDailyDigestNotification;
 use App\Notifications\TaskDueSoonNotification;
 use App\Notifications\TaskOverdueNotification;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
@@ -24,6 +27,8 @@ use Illuminate\Support\Facades\RateLimiter;
  * is refused from 80 % of a budget. The windows are fixed UTC calendar windows. Counters live in the cache through the
  * RateLimiter and are incremented first, then compared with the limit, so parallel workers cannot pass the same count;
  * a refused claim gives back what it counted. A mail that fails at the transport after being counted is not given back.
+ * `readings()` exposes the counters read-only (today, this hour and the previous ones) so `mail:check-budget` can mail
+ * the owner once a UTC day when a window reaches the 80 % alert level (FEAT-185).
  */
 final class MailBudget
 {
@@ -47,6 +52,7 @@ final class MailBudget
         SecurityOwnerAlertNotification::class => MailPriority::Critical,
         DiskSpaceAlertNotification::class => MailPriority::Critical,
         QueueWaitAlertNotification::class => MailPriority::Critical,
+        MailBudgetAlertNotification::class => MailPriority::Critical,
         OrganizationInvitationMail::class => MailPriority::Standard,
         TaskDueSoonNotification::class => MailPriority::Low,
         TaskOverdueNotification::class => MailPriority::Low,
@@ -105,6 +111,50 @@ final class MailBudget
         return null;
     }
 
+    /**
+     * Reads the counters without writing, for every window that has a positive budget: daily today, hourly this hour,
+     * hourly the previous hour, daily yesterday (the previous windows let a crossing in the last minutes of a window
+     * still be seen by the next run).
+     *
+     * @return list<array{window: 'daily'|'hourly', start: CarbonImmutable, current: bool, count: int, budget: int}>
+     */
+    public static function readings(): array
+    {
+        $windows = self::windows();
+        $now = CarbonImmutable::now()->utc();
+        $starts = [
+            ['daily', $now->startOfDay(), true],
+            ['hourly', $now->startOfHour(), true],
+            ['hourly', $now->startOfHour()->subHour(), false],
+            ['daily', $now->startOfDay()->subDay(), false],
+        ];
+        $readings = [];
+
+        foreach ($starts as [$window, $start, $current]) {
+            if (! isset($windows[$window])) {
+                continue;
+            }
+
+            $readings[] = [
+                'window' => $window,
+                'start' => $start,
+                'current' => $current,
+                'count' => (int) RateLimiter::attempts(self::key($window, $start)),
+                'budget' => $windows[$window],
+            ];
+        }
+
+        return $readings;
+    }
+
+    /**
+     * Whether a window's count has reached the point where task mail starts being skipped (80 % of its budget).
+     */
+    public static function isAtAlertLevel(int $count, int $budget): bool
+    {
+        return $count > 0 && $count * 100 >= $budget * self::LOW_PRIORITY_PERCENT;
+    }
+
     public static function refusalMessage(string $window): string
     {
         return $window === 'daily'
@@ -139,9 +189,9 @@ final class MailBudget
         };
     }
 
-    private static function key(string $window): string
+    private static function key(string $window, ?CarbonInterface $at = null): string
     {
-        $now = now()->utc();
+        $now = ($at ?? now())->copy()->utc();
 
         return $window === 'daily'
             ? 'mail-budget:daily:'.$now->format('Y-m-d')

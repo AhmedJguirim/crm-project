@@ -45,6 +45,7 @@ function envCheckSafeValues(): array
         'MAIL_USERNAME' => 'relay-user',
         'MAIL_PASSWORD' => 'relay-smtp-secret-2026',
         'MAIL_FROM_ADDRESS' => 'no-reply@iterpipe.com',
+        'MAIL_DAILY_BUDGET' => '80',
     ];
 }
 
@@ -135,7 +136,16 @@ const ENV_CHECK_LINES = [
     'mail_unsupported_prefix' => 'FAIL  MAIL_MAILER is "',
     'mail_unsupported_suffix' => '", which this check does not support: use smtp with your sending service, or its API mailer (resend, postmark, ses).',
     'mail_from' => 'FAIL  MAIL_FROM_ADDRESS is empty or the example address: mail would be refused or land in spam. Set the sender address of your domain, e.g. no-reply@iterpipe.com.',
+    'mail_daily_prefix' => 'FAIL  MAIL_DAILY_BUDGET is "',
+    'mail_daily_suffix' => '", not a positive whole number: task mail and invitations could use up the sending service\'s quota and stop password resets. Set it below the service\'s daily quota, e.g. MAIL_DAILY_BUDGET=80 for 100 mails a day.',
+    'mail_hourly_prefix' => 'FAIL  MAIL_HOURLY_BUDGET is "',
+    'mail_hourly_suffix' => '", not a whole number: the app reads it as no hourly budget. Set a whole number below the sending service\'s hourly quota, or 0 when it has none.',
 ];
+
+function envCheckBudgetLine(string $window, string $value): string
+{
+    return ENV_CHECK_LINES["mail_{$window}_prefix"].$value.ENV_CHECK_LINES["mail_{$window}_suffix"];
+}
 
 function envCheckMailLine(string $kind, string $value, ?string $key = null): string
 {
@@ -226,6 +236,16 @@ dataset('env check single failures', [
     'MAIL_FROM_ADDRESS removed' => [['MAIL_FROM_ADDRESS' => null], ENV_CHECK_LINES['mail_from']],
     'MAIL_FROM_ADDRESS example in other case' => [['MAIL_FROM_ADDRESS' => 'Hello@Example.com'], ENV_CHECK_LINES['mail_from']],
     'MAIL_FROM_ADDRESS empty' => [['MAIL_FROM_ADDRESS' => ''], ENV_CHECK_LINES['mail_from']],
+    'MAIL_DAILY_BUDGET removed' => [['MAIL_DAILY_BUDGET' => null], envCheckBudgetLine('daily', '')],
+    'MAIL_DAILY_BUDGET=0' => [['MAIL_DAILY_BUDGET' => '0'], envCheckBudgetLine('daily', '0')],
+    'MAIL_DAILY_BUDGET=00' => [['MAIL_DAILY_BUDGET' => '00'], envCheckBudgetLine('daily', '00')],
+    'MAIL_DAILY_BUDGET=null' => [['MAIL_DAILY_BUDGET' => 'null'], envCheckBudgetLine('daily', 'null')],
+    'MAIL_DAILY_BUDGET=-5' => [['MAIL_DAILY_BUDGET' => '-5'], envCheckBudgetLine('daily', '-5')],
+    'MAIL_DAILY_BUDGET=1.5' => [['MAIL_DAILY_BUDGET' => '1.5'], envCheckBudgetLine('daily', '1.5')],
+    'MAIL_DAILY_BUDGET=abc' => [['MAIL_DAILY_BUDGET' => 'abc'], envCheckBudgetLine('daily', 'abc')],
+    'MAIL_HOURLY_BUDGET=abc' => [['MAIL_HOURLY_BUDGET' => 'abc'], envCheckBudgetLine('hourly', 'abc')],
+    'MAIL_HOURLY_BUDGET=-1' => [['MAIL_HOURLY_BUDGET' => '-1'], envCheckBudgetLine('hourly', '-1')],
+    'MAIL_HOURLY_BUDGET=1.5' => [['MAIL_HOURLY_BUDGET' => '1.5'], envCheckBudgetLine('hourly', '1.5')],
 ]);
 
 it('reports exactly one failure', function (array $changes, string $line) {
@@ -245,6 +265,11 @@ test('queue and proxy settings that are fine give no line', function (array $cha
         ->and($result['lines'])->toBe(["Checking {$dir}/.env", 'Production env check: no problems found.']);
 })->with([
     'redis queue' => [['QUEUE_CONNECTION' => 'redis']],
+    'MAIL_DAILY_BUDGET=080' => [['MAIL_DAILY_BUDGET' => '080']],
+    'MAIL_HOURLY_BUDGET=0' => [['MAIL_HOURLY_BUDGET' => '0']],
+    'MAIL_HOURLY_BUDGET=20' => [['MAIL_HOURLY_BUDGET' => '20']],
+    'MAIL_HOURLY_BUDGET empty' => [['MAIL_HOURLY_BUDGET' => '']],
+    'MAIL_HOURLY_BUDGET=null' => [['MAIL_HOURLY_BUDGET' => 'null']],
     'redis-long queue' => [['QUEUE_LONG_RUNNING_CONNECTION' => 'redis-long']],
     'empty proxy list' => [['TRUSTED_PROXIES' => '']],
     'address and range list' => [['TRUSTED_PROXIES' => '10.0.0.0/8,::1']],

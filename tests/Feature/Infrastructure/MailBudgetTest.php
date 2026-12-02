@@ -268,6 +268,7 @@ test('every mail class has its priority', function (string $class, MailPriority 
     ['App\Notifications\SecurityOwnerAlertNotification', MailPriority::Critical],
     ['App\Notifications\DiskSpaceAlertNotification', MailPriority::Critical],
     ['App\Notifications\QueueWaitAlertNotification', MailPriority::Critical],
+    ['App\Notifications\MailBudgetAlertNotification', MailPriority::Critical],
     ['App\Mail\OrganizationInvitationMail', MailPriority::Standard],
     ['App\Notifications\TaskDueSoonNotification', MailPriority::Low],
     ['App\Notifications\TaskOverdueNotification', MailPriority::Low],

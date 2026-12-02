@@ -362,6 +362,23 @@ if [ -z "$mail_from" ] || [ "$mail_from" = "hello@example.com" ]; then
     fail "MAIL_FROM_ADDRESS is empty or the example address: mail would be refused or land in spam. Set the sender address of your domain, e.g. no-reply@iterpipe.com."
 fi
 
+# 17
+mail_daily_budget=$(value_or_default MAIL_DAILY_BUDGET "")
+case $mail_daily_budget in
+    ''|*[!0-9]*) mail_daily_budget_ok=0 ;;
+    *[1-9]*) mail_daily_budget_ok=1 ;;
+    *) mail_daily_budget_ok=0 ;;
+esac
+if [ "$mail_daily_budget_ok" = 0 ]; then
+    fail "MAIL_DAILY_BUDGET is \"$mail_daily_budget\", not a positive whole number: task mail and invitations could use up the sending service's quota and stop password resets. Set it below the service's daily quota, e.g. MAIL_DAILY_BUDGET=80 for 100 mails a day."
+fi
+mail_hourly_budget=$(value_or_default MAIL_HOURLY_BUDGET 0)
+if ! is_off "$mail_hourly_budget"; then
+    case $mail_hourly_budget in
+        *[!0-9]*) fail "MAIL_HOURLY_BUDGET is \"$mail_hourly_budget\", not a whole number: the app reads it as no hourly budget. Set a whole number below the sending service's hourly quota, or 0 when it has none." ;;
+    esac
+fi
+
 if [ "$failures" -eq 0 ] && [ "$warnings" -eq 0 ]; then
     echo "Production env check: no problems found."
 else

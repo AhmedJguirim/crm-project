@@ -43,3 +43,5 @@ Schedule::command('security:alert-owner')->dailyAt('00:20')->withoutOverlapping(
 // Mails the app owner when the disk that holds storage/ runs low on free space (toggle and levels checked in the command).
 // No withoutOverlapping(): its lock is a Redis write, and a full disk can make Redis refuse writes, which would stop this alert (SEC-75).
 Schedule::command('security:check-disk')->hourlyAt(40);
+// Mails the app owner once a UTC day when a mail budget reaches 80% (no withoutOverlapping(): the daily slot is an atomic Cache::add).
+Schedule::command('mail:check-budget')->everyFiveMinutes();
