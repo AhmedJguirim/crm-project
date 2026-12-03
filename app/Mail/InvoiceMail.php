@@ -2,9 +2,11 @@
 
 namespace App\Mail;
 
+use App\Enums\ActivityType;
 use App\Enums\InvoiceStatus;
 use App\Enums\OutboundEmailStatus;
 use App\Jobs\Middleware\WithTenantContext;
+use App\Models\Activity;
 use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\OutboundEmail;
@@ -30,7 +32,7 @@ use Throwable;
  * The queued payload holds ids and the user's text only (no model: a tenant model restored in a worker has no tenant
  * context) and is encrypted. At delivery everything is read again inside the organization, and a delivery that is no
  * longer allowed ends as a cancelled ledger row with a reason, never as a failing job. A row that left `queued` is
- * never sent twice.
+ * never sent twice. A delivered mail logs an Email activity on the billing contact and deal.
  */
 final class InvoiceMail extends Mailable implements ShouldBeEncrypted, ShouldQueue, ShouldQueueAfterCommit
 {
@@ -127,6 +129,8 @@ final class InvoiceMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             'provider_message_id' => $sent->getMessageId(),
         ]);
 
+        $this->logActivity($invoice, $email, $sender);
+
         return $sent;
     }
 
@@ -179,6 +183,25 @@ final class InvoiceMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             Attachment::fromData(fn (): string => $this->pdfBytes, InvoicePdf::fileName($this->invoice))
                 ->withMime('application/pdf'),
         ];
+    }
+
+    /**
+     * Writes the Email activity of a delivered mail (FEAT-114) on the billing contact (even a deleted one) and the
+     * invoice's deal, through the model so the segment resync is queued. The mail has already left and its ledger row
+     * is final, so a failure here is reported and never fails the job.
+     */
+    private function logActivity(Invoice $invoice, OutboundEmail $email, User $sender): void
+    {
+        rescue(fn (): Activity => Activity::create([
+            'organization_id' => $invoice->organization_id,
+            'contact_id' => $invoice->contact_id,
+            'deal_id' => $invoice->deal_id,
+            'user_id' => $sender->id,
+            'type' => ActivityType::Email,
+            'occurred_at' => now(),
+            'subject' => "Invoice {$invoice->invoice_number} sent by email",
+            'notes' => "Sent to {$email->recipient_email} with the invoice PDF attached.",
+        ]));
     }
 
     private function cancel(OutboundEmail $email, string $reason): null

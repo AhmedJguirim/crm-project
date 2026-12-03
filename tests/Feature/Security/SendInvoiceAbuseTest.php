@@ -1,0 +1,215 @@
+<?php
+
+use App\Enums\InvoiceStatus;
+use App\Enums\OrganizationRole;
+use App\Filament\Resources\Invoices\InvoiceResource;
+use App\Filament\Resources\Invoices\Pages\ViewInvoice;
+use App\Models\Activity;
+use App\Models\Contact;
+use App\Models\Invoice;
+use App\Models\InvoiceLine;
+use App\Models\Organization;
+use App\Models\OutboundEmail;
+use App\Models\User;
+use Filament\Facades\Filament;
+use Filament\Notifications\Notification;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
+use Livewire\Livewire;
+
+/**
+ * FEAT-114: hostile uses of the Send action on View invoice.
+ */
+function abuseSentMessages(): int
+{
+    return Mail::mailer()->getSymfonyTransport()->messages()->count();
+}
+
+/**
+ * @return array{recipient: string, subject: string, message: string}
+ */
+function abuseData(string $recipient = 'zoe@client.test'): array
+{
+    return ['recipient' => $recipient, 'subject' => 'Invoice INV-2026-001', 'message' => 'Hello'];
+}
+
+beforeEach(function () {
+    Carbon::setTestNow('2026-02-21 12:00:00');
+    Cache::flush();
+    config(['mail.from.address' => 'no-reply@iterpipe.test']);
+
+    $this->acme = Organization::factory()->timezone('UTC')->create(['name' => 'Acme Studio']);
+    $this->globex = Organization::factory()->timezone('UTC')->create(['name' => 'Globex']);
+
+    $this->member = function (OrganizationRole $role, string $name, ?Organization $organization = null): User {
+        $user = User::factory()->onboardingCompleted()->create(['name' => $name, 'email' => strtolower($name).'@example.com']);
+        ($organization ?? $this->acme)->members()->attach($user, ['role' => $role->value]);
+
+        return $user;
+    };
+
+    $this->olga = ($this->member)(OrganizationRole::Owner, 'Olga');
+    $this->globex->members()->attach($this->olga, ['role' => OrganizationRole::Owner->value]);
+    $this->carl = ($this->member)(OrganizationRole::Member, 'Carl');
+    $this->mia = ($this->member)(OrganizationRole::Member, 'Mia');
+    $this->vic = ($this->member)(OrganizationRole::Viewer, 'Vic');
+
+    $this->zoe = Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Zoé Martin', 'email' => 'zoe@client.test']);
+
+    $this->makeInvoice = function (?Organization $organization = null): Invoice {
+        $organization ??= $this->acme;
+        $invoice = Invoice::factory()->create([
+            'organization_id' => $organization->id,
+            'contact_id' => $organization->is($this->acme) ? $this->zoe->id : Contact::factory()->create(['organization_id' => $organization->id])->id,
+            'created_by' => $this->carl->id,
+            'invoice_number' => 'INV-2026-001',
+            'status' => InvoiceStatus::Draft,
+            'amount' => '3600.00',
+            'amount_paid' => '0.00',
+            'paid_at' => null,
+        ]);
+        InvoiceLine::factory()->create(['invoice_id' => $invoice->id, 'quantity' => '3.00', 'unit_price' => '1200.00', 'line_total' => '3600.00']);
+
+        return $invoice;
+    };
+
+    $this->as = function (User $user, ?Organization $tenant = null): void {
+        $this->actingAs($user);
+        Filament::setTenant($tenant ?? $this->acme);
+    };
+
+    $this->nothingWritten = function (Invoice $invoice): void {
+        expect($invoice->fresh()->status)->toBe(InvoiceStatus::Draft)
+            ->and(OutboundEmail::withoutGlobalScopes()->count())->toBe(0)
+            ->and(Activity::withoutGlobalScopes()->count())->toBe(0)
+            ->and(abuseSentMessages())->toBe(0);
+    };
+});
+
+it('refuses a forged send from a member who did not create the invoice and from a viewer', function (string $who) {
+    $invoice = ($this->makeInvoice)();
+    ($this->as)($this->{$who});
+    $log = fakeSecurityLog();
+
+    $page = Livewire::test(ViewInvoice::class, ['record' => $invoice->id])
+        ->call('mountAction', 'sendInvoice', [], [])
+        ->assertActionNotMounted()
+        ->call('callMountedAction');
+
+    $page->assertNotNotified();
+    ($this->nothingWritten)($invoice);
+    expect(securityLogEntries($log))->toBe([])
+        ->and((int) RateLimiter::attempts('invoice-mails:organization:'.$this->acme->id))->toBe(0);
+})->with(['mia', 'vic']);
+
+it('refuses a creator who was demoted to viewer while the modal was open', function () {
+    $invoice = ($this->makeInvoice)();
+    ($this->as)($this->carl);
+    $page = Livewire::test(ViewInvoice::class, ['record' => $invoice->id])->mountAction('sendInvoice');
+
+    $this->acme->members()->updateExistingPivot($this->carl->id, ['role' => OrganizationRole::Viewer->value]);
+    ($this->as)($this->carl->fresh());
+
+    $page->setActionData(abuseData())->callMountedAction();
+
+    ($this->nothingWritten)($invoice);
+    expect((int) RateLimiter::attempts('invoice-mails:user:'.$this->carl->id))->toBe(0);
+});
+
+it('does not resolve the invoice of another organization', function () {
+    $foreign = ($this->makeInvoice)($this->globex);
+    ($this->as)($this->olga);
+
+    $own = ($this->makeInvoice)();
+
+    $this->get(InvoiceResource::getUrl('view', ['record' => $own->id], tenant: $this->acme))->assertOk();
+    $this->get(InvoiceResource::getUrl('view', ['record' => $foreign->id], tenant: $this->acme))->assertNotFound();
+    Livewire::test(ViewInvoice::class, ['record' => $foreign->id])->assertNotFound();
+    Livewire::test(ViewInvoice::class, ['record' => $own->id])->assertOk();
+    expect(OutboundEmail::withoutGlobalScopes()->count())->toBe(0)
+        ->and(abuseSentMessages())->toBe(0);
+});
+
+it('refuses a recipient or subject carrying a header injection', function (string $field, string $value, string $message) {
+    $invoice = ($this->makeInvoice)();
+    ($this->as)($this->olga);
+
+    $page = Livewire::test(ViewInvoice::class, ['record' => $invoice->id])
+        ->callAction('sendInvoice', [$field => $value] + abuseData())
+        ->assertHasActionErrors([$field]);
+
+    expect($page->errors()->get("mountedActions.0.data.{$field}"))->toContain($message);
+    ($this->nothingWritten)($invoice);
+    expect((int) RateLimiter::attempts('invoice-mails:user:'.$this->olga->id))->toBe(0);
+})->with([
+    'recipient Bcc' => ['recipient', "zoe@client.test\r\nBcc: eve@evil.test", 'Enter one email address.'],
+    'recipient newline' => ['recipient', "zoe@client.test\nBcc: eve@evil.test", 'Enter one email address.'],
+    'subject Bcc' => ['subject', "Invoice\r\nBcc: eve@evil.test", 'The subject must be one line.'],
+    'subject newline' => ['subject', "Invoice\nBcc: eve@evil.test", 'The subject must be one line.'],
+]);
+
+it('logs a refusal without the address, subject or message', function (string $reason, Closure $setup) {
+    $invoice = ($this->makeInvoice)();
+    ($this->as)($this->olga);
+    $setup($this);
+    $log = fakeSecurityLog();
+
+    Livewire::test(ViewInvoice::class, ['record' => $invoice->id])->callAction('sendInvoice', abuseData());
+
+    $entries = securityLogEntries($log);
+
+    expect($entries)->toHaveCount(1)
+        ->and($entries[0]['event'])->toBe('invoice_mail.refused')
+        ->and($entries[0]['level'])->toBe('warning')
+        ->and($entries[0]['context'])->toMatchArray(['invoice_id' => $invoice->id, 'reason' => $reason, 'user_id' => $this->olga->id, 'organization_id' => $this->acme->id])
+        ->and(array_keys($entries[0]['context']))->toEqualCanonicalizing(['invoice_id', 'reason', 'user_id', 'organization_id', 'ip'])
+        ->and(json_encode($entries))->not->toContain('zoe@client.test')->not->toContain('Hello')->not->toContain('Zoé');
+    ($this->nothingWritten)($invoice);
+})->with([
+    'suppressed' => ['suppressed', fn ($t) => $t->zoe->update(['do_not_email' => true])],
+    'organization cap' => ['limit', fn ($t) => RateLimiter::increment('invoice-mails:organization:'.$t->acme->id, 86400, 50)],
+    'user cap' => ['limit', fn ($t) => RateLimiter::increment('invoice-mails:user:'.$t->olga->id, 86400, 30)],
+]);
+
+it('writes no security line for a successful send', function () {
+    $invoice = ($this->makeInvoice)();
+    ($this->as)($this->olga);
+    $log = fakeSecurityLog();
+
+    Livewire::test(ViewInvoice::class, ['record' => $invoice->id])->callAction('sendInvoice', abuseData())->assertHasNoActionErrors();
+
+    expect(securityLogEntries($log))->toBe([])
+        ->and(abuseSentMessages())->toBe(1);
+});
+
+it('stops repeated sends at the user cap', function () {
+    $invoice = ($this->makeInvoice)();
+    $invoice->update(['status' => InvoiceStatus::Sent]);
+    ($this->as)($this->olga);
+    $page = Livewire::test(ViewInvoice::class, ['record' => $invoice->id]);
+
+    foreach (range(1, 30) as $ignored) {
+        $page->callAction('sendInvoice', abuseData('billing@client.test'))->assertHasNoActionErrors();
+    }
+
+    $page->callAction('sendInvoice', abuseData('billing@client.test'))
+        ->assertNotified(Notification::make()->danger()->title('Too many invoice emails')->body('You have sent 30 invoice emails in the last 24 hours. Try again later.'));
+
+    expect(abuseSentMessages())->toBe(30)
+        ->and(OutboundEmail::withoutGlobalScopes()->count())->toBe(30)
+        ->and(Activity::withoutGlobalScopes()->count())->toBe(30)
+        ->and((int) RateLimiter::attempts('invoice-mails:user:'.$this->olga->id))->toBe(30)
+        ->and((int) RateLimiter::attempts('invoice-mails:organization:'.$this->acme->id))->toBe(30);
+});
+
+it('counts the cap of an organization per organization, not for the whole app', function () {
+    $invoice = ($this->makeInvoice)();
+    ($this->as)($this->olga);
+    RateLimiter::increment('invoice-mails:organization:'.$this->globex->id, 86400, 50);
+
+    Livewire::test(ViewInvoice::class, ['record' => $invoice->id])->callAction('sendInvoice', abuseData())->assertHasNoActionErrors();
+
+    expect(abuseSentMessages())->toBe(1);
+});

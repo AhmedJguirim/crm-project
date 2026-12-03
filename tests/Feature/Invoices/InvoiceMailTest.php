@@ -1,12 +1,15 @@
 <?php
 
+use App\Enums\ActivityType;
 use App\Enums\InvoiceStatus;
 use App\Enums\MailPriority;
 use App\Enums\OrganizationRole;
 use App\Enums\OutboundEmailKind;
 use App\Enums\OutboundEmailStatus;
 use App\Mail\InvoiceMail;
+use App\Models\Activity;
 use App\Models\Contact;
+use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
 use App\Models\Organization;
@@ -317,4 +320,54 @@ it('keeps no subject or body column in the ledger', function () {
         'id', 'organization_id', 'sender_id', 'contact_id', 'invoice_id', 'kind', 'recipient_email', 'status',
         'status_reason', 'provider_message_id', 'sent_at', 'created_at', 'updated_at',
     ]);
+});
+
+it('logs one Email activity on the contact and the deal when the mail is delivered (FEAT-114)', function () {
+    $deal = Deal::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->zoe->id]);
+    $this->invoice->update(['deal_id' => $deal->id]);
+
+    app(InvoiceEmails::class)->queue($this->invoice, $this->mia, 'Billing@Client.test', 'Invoice', 'Hi');
+
+    $activity = Activity::forOrganization($this->acme->id)->sole();
+
+    expect($activity->organization_id)->toBe($this->acme->id)
+        ->and($activity->type)->toBe(ActivityType::Email)
+        ->and($activity->contact_id)->toBe($this->zoe->id)
+        ->and($activity->deal_id)->toBe($deal->id)
+        ->and($activity->company_id)->toBeNull()
+        ->and($activity->user_id)->toBe($this->mia->id)
+        ->and($activity->subject)->toBe('Invoice INV-2026-001 sent by email')
+        ->and($activity->notes)->toBe('Sent to billing@client.test with the invoice PDF attached.');
+});
+
+it('logs no activity when the delivery is cancelled or fails', function (Closure $change) {
+    $row = OutboundEmail::factory()->create([
+        'organization_id' => $this->acme->id,
+        'sender_id' => $this->mia->id,
+        'invoice_id' => $this->invoice->id,
+        'contact_id' => $this->zoe->id,
+        'recipient_email' => 'zoe@client.test',
+    ]);
+
+    $change($this);
+
+    Mail::queue(new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'));
+    (new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'))->failed(new RuntimeException('boom'));
+
+    expect(Activity::withoutGlobalScopes()->count())->toBe(0)
+        ->and(invoiceMailSent())->toBe([]);
+})->with([
+    'the address is marked do not email' => [fn ($t) => $t->zoe->update(['do_not_email' => true])],
+    'the invoice was cancelled' => [fn ($t) => $t->invoice->update(['status' => InvoiceStatus::Cancelled])],
+    'the sender left' => [fn ($t) => $t->acme->members()->detach($t->mia->id)],
+]);
+
+it('keeps the sent ledger row when the activity cannot be written', function () {
+    Activity::creating(fn () => throw new RuntimeException('boom'));
+
+    $row = app(InvoiceEmails::class)->queue($this->invoice, $this->mia, 'zoe@client.test', 'Invoice', 'Hi');
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and(invoiceMailSent())->toHaveCount(1)
+        ->and(Activity::withoutGlobalScopes()->count())->toBe(0);
 });
