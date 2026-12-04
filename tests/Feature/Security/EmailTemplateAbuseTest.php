@@ -1,10 +1,16 @@
 <?php
 
 use App\Enums\OrganizationRole;
+use App\Filament\Resources\Companies\Pages\EditCompany;
+use App\Filament\Resources\Contacts\Pages\ViewContact;
 use App\Filament\Resources\EmailTemplates\Pages\ManageEmailTemplates;
 use App\Filament\Support\GuardedRichEditor;
+use App\Models\Activity;
+use App\Models\Company;
+use App\Models\Contact;
 use App\Models\EmailTemplate;
 use App\Models\Organization;
+use App\Models\OutboundEmail;
 use App\Models\User;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
@@ -12,7 +18,10 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use Filament\Notifications\Notification;
+use Illuminate\Support\Facades\Mail;
 use Livewire\Livewire;
+use Tests\Feature\Security\SecurityPayloads;
 
 /*
  * FEAT-191: who may change templates, other organizations' templates, and a forged editor state on the body.
@@ -178,4 +187,146 @@ test('a template body is cut by the model even when written without the form', f
         ->and($template->body)->not->toContain('<script')
         ->and($template->body)->not->toContain('<img')
         ->and($template->body)->not->toContain('javascript:');
+});
+
+/*
+ * FEAT-198: using a template in the Send email modal.
+ */
+function templateUseAbuseSetup(object $t): void
+{
+    config(['mail.from.address' => 'no-reply@iterpipe.test']);
+    $t->mia = ($t->actAs)(OrganizationRole::Member);
+    $t->acme->update(['name' => 'Acme Studio']);
+    $t->company = Company::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Client & Co']);
+    $t->zoe = Contact::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Zoé Martin', 'email' => 'zoe@client.test']);
+    $t->company->contacts()->attach($t->zoe);
+}
+
+function templateUseAbuseNothingWritten(): void
+{
+    expect(OutboundEmail::withoutGlobalScopes()->count())->toBe(0)
+        ->and(Activity::withoutGlobalScopes()->count())->toBe(0)
+        ->and(Mail::mailer()->getSymfonyTransport()->messages())->toHaveCount(0);
+}
+
+test('a member picking another organization\'s template id fills nothing', function () {
+    templateUseAbuseSetup($this);
+
+    Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->mountAction('sendEmail')
+        ->set('mountedActions.0.data.email_template_id', $this->globexIntro->id)
+        ->assertNotified(Notification::make()->warning()->title('Template not found')->body('This template no longer exists. Pick another one.'))
+        ->assertSchemaStateSet([
+            'subject' => '',
+            'message' => '<p>Hello Zoé Martin,</p><p></p><p>Kind regards,<br>Mia Member</p>',
+            'email_template_id' => null,
+        ]);
+
+    templateUseAbuseNothingWritten();
+});
+
+test('a template deleted while the modal is open never blocks the send', function () {
+    templateUseAbuseSetup($this);
+
+    $page = Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->mountAction('sendEmail')
+        ->set('mountedActions.0.data.email_template_id', $this->followUp->id);
+
+    EmailTemplate::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Second template']);
+    $this->followUp->delete();
+
+    $page->assertSchemaComponentVisible('email_template_id')
+        ->set('mountedActions.0.data.subject', 'Hello')
+        ->set('mountedActions.0.data.message', richTextDoc('Hello Zoé'))
+        ->assertSchemaStateSet(['email_template_id' => $this->followUp->id])
+        ->callMountedAction()
+        ->assertHasNoActionErrors();
+
+    expect(OutboundEmail::sole()->contact_id)->toBe($this->zoe->id);
+});
+
+test('a junk template id never answers 500 and fills nothing', function (mixed $value) {
+    config(['app.debug' => true]);
+    templateUseAbuseSetup($this);
+
+    $page = Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->mountAction('sendEmail')
+        ->set('mountedActions.0.data.email_template_id', $value);
+
+    expect($page->effects['redirect'] ?? null)->toBeNull()
+        ->and($page->instance()->mountedActions[0]['data']['subject'] ?? '')->toBe('');
+
+    templateUseAbuseNothingWritten();
+})->with([
+    'letters' => 'abc',
+    'negative' => '-1',
+    'twenty digits' => '99999999999999999999',
+    'padded' => ' 5',
+    'array' => [['x']],
+]);
+
+test('on Edit company a contact id from outside the company fills no contact value', function () {
+    templateUseAbuseSetup($this);
+    $other = Company::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Else Inc']);
+    $outsider = Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Outsider', 'email' => 'outsider@else.test']);
+    $other->contacts()->attach($outsider);
+
+    $page = Livewire::test(EditCompany::class, ['record' => $this->company->getRouteKey()])
+        ->mountAction('sendEmail')
+        ->set('mountedActions.0.data.contact_id', $outsider->id)
+        ->set('mountedActions.0.data.email_template_id', $this->followUp->id)
+        ->assertSchemaStateSet(['message' => '<p>Hello {{contact.first_name}},</p><p>Thanks for your time today.</p><p>Mia Member</p>']);
+
+    $page->setActionData(['message' => richTextDoc('Hello'), 'subject' => 'Hi'])->callMountedAction();
+
+    expect($page->errors()->get('mountedActions.0.data.contact_id'))->not->toBe([]);
+    templateUseAbuseNothingWritten();
+});
+
+test('a payload in a contact name stays text in the sent mail', function (string $payload) {
+    templateUseAbuseSetup($this);
+    $this->zoe->update(['name' => $payload]);
+    $this->followUp->update(['subject' => 'Hi {{contact.name}}', 'body' => '<p>Hi {{contact.name}}</p>']);
+
+    Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->mountAction('sendEmail')
+        ->set('mountedActions.0.data.email_template_id', $this->followUp->id)
+        ->callMountedAction()
+        ->assertHasNoActionErrors();
+
+    $mail = Mail::mailer()->getSymfonyTransport()->messages()->first()->getOriginalMessage();
+    $html = $mail->getHtmlBody();
+
+    expect($html)
+        ->not->toMatch('/<(script|img|svg|iframe|style)\b/i')
+        ->not->toMatch('/<a\b[^>]*evil\.example/i')
+        ->not->toMatch('/javascript:/i')
+        ->and($mail->getSubject())->toBe('Hi '.preg_replace('/\s+/u', ' ', trim($payload)))
+        ->and(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5))->toContain($payload);
+})->with(SecurityPayloads::xss());
+
+test('a template id forged while the select is hidden fills nothing', function () {
+    templateUseAbuseSetup($this);
+    EmailTemplate::query()->delete();
+
+    Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->mountAction('sendEmail')
+        ->assertSchemaComponentHidden('email_template_id')
+        ->set('mountedActions.0.data.email_template_id', $this->globexIntro->id)
+        ->assertSchemaStateSet(['subject' => '', 'message' => '<p>Hello Zoé Martin,</p><p></p><p>Kind regards,<br>Mia Member</p>']);
+
+    templateUseAbuseNothingWritten();
+});
+
+test('a viewer cannot open the send email modal to use a template', function () {
+    templateUseAbuseSetup($this);
+    ($this->actAs)(OrganizationRole::Viewer);
+
+    Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->call('mountAction', 'sendEmail', [], [])
+        ->assertActionNotMounted()
+        ->set('mountedActions.0.data.email_template_id', $this->followUp->id)
+        ->call('callMountedAction');
+
+    templateUseAbuseNothingWritten();
 });

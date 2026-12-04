@@ -4,25 +4,32 @@ namespace App\Filament\Actions;
 
 use App\Filament\Support\GuardedRichEditor;
 use App\Filament\Support\RecordKeyField;
+use App\Filament\Support\StateCasts\RecordKeyStateCast;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
+use App\Models\EmailTemplate;
+use App\Models\Organization;
 use App\Models\User;
 use App\Services\Contacts\ContactEmails;
 use App\Support\Mail\ContactMailBody;
 use App\Support\Mail\ContactMailBodyRule;
 use App\Support\Mail\ContactMailLimits;
 use App\Support\Mail\EmailSuppression;
+use App\Support\Mail\MergeFields;
 use App\Support\NotificationText;
 use App\Support\Security\SecurityLog;
+use App\Support\Tenancy\CurrentOrganization;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use Throwable;
 
@@ -61,6 +68,7 @@ final class SendContactEmailAction
             ->schema([
                 self::ccField(fn (Contact $record): array => self::contactCcOptions($record), 'A contact in Cc no longer shares a company with this contact. Remove it.')
                     ->helperText('Only contacts that share a company with this contact can be copied.'),
+                self::templateField(fn (Contact $record, Get $get): array => self::contactMergeValues($record)),
                 ...self::fields(),
             ])
             ->fillForm(fn (Contact $record): array => self::defaults($record) + ['cc_contact_ids' => []])
@@ -86,6 +94,7 @@ final class SendContactEmailAction
             ->schema([
                 self::ccField(fn (Deal $record): array => self::dealCcOptions($record), "A contact in Cc is no longer linked to this deal's company. Remove it.")
                     ->helperText(fn (Deal $record): string => $record->company()->exists() ? "Only contacts of this deal's company can be copied." : 'Link a company to this deal to copy its contacts.'),
+                self::templateField(fn (Deal $record, Get $get): array => self::dealMergeValues($record)),
                 ...self::fields(),
                 RecordKeyField::hidden('contact_id'),
             ])
@@ -119,6 +128,20 @@ final class SendContactEmailAction
                     ->searchable()
                     ->required()
                     ->placeholder('Pick a contact')
+                    ->live()
+                    ->afterStateUpdated(function (Get $get, Set $set): void {
+                        if ($get('email_template_id') === null) {
+                            return;
+                        }
+
+                        $set('email_template_id', null);
+
+                        Notification::make()
+                            ->warning()
+                            ->title('Check the message')
+                            ->body('The template was filled in for the previous contact. Pick the template again to fill it in for this one.')
+                            ->send();
+                    })
                     ->validationMessages([
                         'required' => 'Pick a contact to email.',
                         'in' => 'This contact can no longer be emailed from this company. Pick another one.',
@@ -129,6 +152,7 @@ final class SendContactEmailAction
                             $fail('The contact in To cannot also be in Cc.');
                         }
                     }),
+                self::templateField(fn (Company $record, Get $get): array => self::companyMergeValues($record, $get), needsContact: true),
                 ...self::fields(),
             ])
             ->fillForm(function (Company $record): array {
@@ -584,6 +608,126 @@ final class SendContactEmailAction
     }
 
     /**
+     * The template picker of the three send email actions (FEAT-198): picking one replaces the subject and the message
+     * with the template, every merge field that has a value filled in (message values escaped as text). The id is never
+     * part of the submitted data and never validated (a template deleted under the open modal does not block the send);
+     * the lookup is scoped to the organization, so another organization's id finds nothing.
+     *
+     * @param  Closure(Model, Get): array<string, ?string>  $values
+     */
+    private static function templateField(Closure $values, bool $needsContact = false): Select
+    {
+        return RecordKeyField::select('email_template_id')
+            ->label('Template')
+            ->placeholder('No template')
+            ->options(fn (): array => EmailTemplate::query()
+                ->orderBy('name')
+                ->orderBy('id')
+                ->limit(EmailTemplate::MAX_PER_ORGANIZATION)
+                ->pluck('name', 'id')
+                ->all())
+            ->searchable()
+            ->live()
+            ->dehydrated(false)
+            ->validatedWhenNotDehydrated(false)
+            ->visible(fn (): bool => EmailTemplate::query()->exists())
+            ->disabled(fn (Get $get): bool => $needsContact && RecordKeyStateCast::toKey($get('contact_id')) === null)
+            ->helperText($needsContact
+                ? fn (Get $get): string => RecordKeyStateCast::toKey($get('contact_id')) === null
+                    ? 'Pick a contact first. Picking a template replaces the subject and the message.'
+                    : 'Picking a template replaces the subject and the message.'
+                : 'Picking a template replaces the subject and the message.')
+            ->afterStateUpdated(function (?int $state, Set $set, Get $get, Model $record) use ($values): void {
+                if ($state === null) {
+                    return;
+                }
+
+                $template = EmailTemplate::query()->find($state);
+
+                if ($template === null) {
+                    Notification::make()
+                        ->warning()
+                        ->title('Template not found')
+                        ->body('This template no longer exists. Pick another one.')
+                        ->send();
+                    $set('email_template_id', null);
+
+                    return;
+                }
+
+                $fieldValues = $values($record, $get);
+                $subject = MergeFields::fill($template->subject, $fieldValues, asHtml: false);
+                $message = MergeFields::fill($template->body, $fieldValues, asHtml: true);
+
+                $set('subject', $subject);
+                $set('message', $message);
+
+                $unfilled = MergeFields::knownIn($subject.' '.$message);
+
+                if ($unfilled === []) {
+                    return;
+                }
+
+                $listed = implode(', ', array_map(fn (string $name): string => '{{'.$name.'}}', $unfilled));
+
+                Notification::make()
+                    ->warning()
+                    ->title('Some merge fields are not filled in')
+                    ->body(NotificationText::plain('Replace '.$listed.' with your own words before sending.'))
+                    ->send();
+            });
+    }
+
+    /**
+     * The merge values on View contact: the contact, and its company when it has exactly one live company.
+     *
+     * @return array<string, ?string>
+     */
+    private static function contactMergeValues(Contact $contact): array
+    {
+        $companies = $contact->companies()->limit(2)->get();
+
+        return self::mergeValues($contact, $companies->count() === 1 ? $companies->first() : null, null);
+    }
+
+    /**
+     * The merge values on View deal: the deal, its live contact and its live company.
+     *
+     * @return array<string, ?string>
+     */
+    private static function dealMergeValues(Deal $deal): array
+    {
+        return self::mergeValues($deal->contact()->first(), $deal->company()->first(), $deal);
+    }
+
+    /**
+     * The merge values on Edit company: the company and the picked To contact, found only among the company's own
+     * contacts (a forged id of another contact gives no contact).
+     *
+     * @return array<string, ?string>
+     */
+    private static function companyMergeValues(Company $company, Get $get): array
+    {
+        $key = RecordKeyStateCast::toKey($get('contact_id'));
+        $contact = $key === null ? null : $company->contacts()->whereKey($key)->first();
+
+        return self::mergeValues($contact, $company, null);
+    }
+
+    /**
+     * @return array<string, ?string>
+     */
+    private static function mergeValues(?Contact $contact, ?Company $company, ?Deal $deal): array
+    {
+        /** @var User $user */
+        $user = auth()->user();
+        /** @var Organization $organization */
+        $organization = CurrentOrganization::get();
+
+        return MergeFields::valuesFor($contact, $company, $deal, $user, $organization);
+    }
+
+    /**
      * @return list<TextInput|GuardedRichEditor>
      */
     private static function fields(): array
@@ -594,14 +738,33 @@ final class SendContactEmailAction
                 ->required()
                 ->maxLength(ContactEmails::MAX_SUBJECT_LENGTH)
                 ->rules(['not_regex:/[\r\n]/'])
-                ->validationMessages(['not_regex' => 'The subject must be one line.']),
+                ->validationMessages(['not_regex' => 'The subject must be one line.'])
+                ->rule(fn (): Closure => function (string $attribute, mixed $value, Closure $fail): void {
+                    $unfilled = MergeFields::knownIn((string) $value);
+
+                    if ($unfilled !== []) {
+                        $fail(MergeFields::unfilledMessage($unfilled));
+                    }
+                }),
             GuardedRichEditor::make('message')
                 ->label('Message')
                 ->markAsRequired()
                 ->toolbarButtons([['bold', 'italic', 'underline', 'link'], ['bulletList', 'orderedList', 'blockquote'], ['undo', 'redo']])
                 ->fileAttachments(false)
                 ->linkProtocols(['http', 'https', 'mailto'])
-                ->rule(fn (GuardedRichEditor $component): ContactMailBodyRule => new ContactMailBodyRule($component)),
+                ->rule(fn (GuardedRichEditor $component): ContactMailBodyRule => new ContactMailBodyRule($component))
+                ->rule(fn (GuardedRichEditor $component): Closure => function (string $attribute, mixed $value, Closure $fail) use ($component): void {
+                    if ($value === null) {
+                        return;
+                    }
+
+                    $html = $component->getTipTapEditor()->setContent($value)->getHTML();
+                    $unfilled = MergeFields::knownIn(ContactMailBody::sanitize($html));
+
+                    if ($unfilled !== []) {
+                        $fail(MergeFields::unfilledMessage($unfilled));
+                    }
+                }),
         ];
     }
 
