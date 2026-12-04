@@ -183,6 +183,22 @@ function fakeSecurityLog(): TestHandler
 }
 
 /**
+ * The editor state of typed text, the way the browser sends it: one paragraph per argument.
+ *
+ * @return array{type: string, content: list<array<string, mixed>>}
+ */
+function richTextDoc(string ...$paragraphs): array
+{
+    return [
+        'type' => 'doc',
+        'content' => array_map(fn (string $paragraph): array => [
+            'type' => 'paragraph',
+            'content' => [['type' => 'text', 'text' => $paragraph]],
+        ], array_values($paragraphs)),
+    ];
+}
+
+/**
  * @return list<array{event: string, level: string, context: array<string, mixed>}>
  */
 function securityLogEntries(TestHandler $log): array

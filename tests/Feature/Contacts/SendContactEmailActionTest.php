@@ -68,8 +68,8 @@ it('lets a member send an email from the contact page', function () {
         ->assertActionVisible('sendEmail')
         ->assertActionEnabled('sendEmail')
         ->mountAction('sendEmail')
-        ->assertSchemaStateSet(['subject' => '', 'message' => "Hello Zoé Martin,\n\n\n\nKind regards,\nMia Member"])
-        ->setActionData(['subject' => 'Next steps', 'message' => "Hi Zoé,\n\nHere is the plan.\nCall me.\n\nMia"])
+        ->assertSchemaStateSet(['subject' => '', 'message' => '<p>Hello Zoé Martin,</p><p></p><p>Kind regards,<br>Mia Member</p>'])
+        ->setActionData(['subject' => 'Next steps', 'message' => '<p>Hi Zoé,</p><p>Here is the plan.<br>Call me.</p><p>Mia</p>'])
         ->callMountedAction()
         ->assertHasNoActionErrors();
 
@@ -173,10 +173,61 @@ it('refuses a form that is not valid and writes nothing', function (array $data,
     'newline in subject' => [['subject' => "Line one\r\nBcc: x@y.test", 'message' => 'Body'], 'subject', 'not_regex'],
     'long subject' => [['subject' => str_repeat('a', 201), 'message' => 'Body'], 'subject', 'max'],
     'blank subject' => [['subject' => '   ', 'message' => 'Body'], 'subject', 'required'],
-    'empty message' => [['subject' => 'Hello', 'message' => ''], 'message', 'required'],
-    'long message' => [['subject' => 'Hello', 'message' => str_repeat('a', 10001)], 'message', 'max'],
-    'blank message' => [['subject' => 'Hello', 'message' => " \n \n"], 'message', 'required'],
 ]);
+
+it('shows the message problem in the modal and writes nothing', function (mixed $message, string $error) {
+    $page = Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->callAction('sendEmail', ['subject' => 'Hello', 'message' => $message]);
+
+    expect($page->errors()->get('mountedActions.0.data.message'))->toBe([$error]);
+
+    $page->assertActionMounted('sendEmail');
+    contactActionNothingWritten();
+    expect((int) RateLimiter::attempts('contact-mails:user:'.$this->mia->id))->toBe(0);
+})->with([
+    'empty message' => ['', 'Write a message before sending.'],
+    'blank paragraphs typed' => [['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => ' ']]], ['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => '']]]]], 'Write a message before sending.'],
+    'long message' => ['<p>'.str_repeat('a', 10001).'</p>', 'The message must not be longer than 10,000 characters.'],
+]);
+
+it('refuses a body that skipped the form, before any counter, and the service throws', function () {
+    SendContactEmailAction::send($this->zoe, ['subject' => 'Hi', 'message' => '<p> </p>']);
+
+    Notification::assertNotified(Notification::make()->danger()->title('Email not sent')->body('Write a message before sending.'));
+    contactActionNothingWritten();
+    expect((int) RateLimiter::attempts('contact-mails:organization:'.$this->acme->id))->toBe(0)
+        ->and((int) RateLimiter::attempts('contact-mails:user:'.$this->mia->id))->toBe(0)
+        ->and(fn () => app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', '<p></p>'))->toThrow(InvalidArgumentException::class, 'Invalid message.');
+    contactActionNothingWritten();
+});
+
+it('sends the formatting as HTML with a text part and the same text in the notes', function () {
+    Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->callAction('sendEmail', [
+            'subject' => 'Next steps',
+            'message' => '<p>Hi <strong>Zoé</strong>,</p><ul><li><p>Call me</p></li></ul><p>See <a href="https://acme.test/offer">our offer</a></p>',
+        ])
+        ->assertHasNoActionErrors();
+
+    $mail = contactActionSentMessages()[0];
+    $text = "Hi Zoé,\n\n- Call me\n\nSee our offer (https://acme.test/offer)";
+
+    expect($mail->getHtmlBody())->toContain('<strong>Zoé</strong>')
+        ->and($mail->getHtmlBody())->toContain('<ul><li><p>Call me</p></li></ul>')
+        ->and($mail->getHtmlBody())->toContain('<a href="https://acme.test/offer" rel="noopener noreferrer">our offer</a>')
+        ->and($mail->getHtmlBody())->not->toContain(config('app.name'))
+        ->and($mail->getTextBody())->toBe($text)
+        ->and(Activity::sole()->notes)->toBe($text);
+});
+
+it('escapes the names in the prefill', function () {
+    $this->zoe->update(['name' => 'Zoé <b>&</b> Co']);
+    $this->mia->update(['name' => 'Mia <i>M</i>']);
+
+    Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->mountAction('sendEmail')
+        ->assertSchemaStateSet(['message' => '<p>Hello Zoé &lt;b&gt;&amp;&lt;/b&gt; Co,</p><p></p><p>Kind regards,<br>Mia &lt;i&gt;M&lt;/i&gt;</p>']);
+});
 
 it('says the subject must be one line', function () {
     $page = Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
@@ -187,7 +238,7 @@ it('says the subject must be one line', function () {
 
 it('accepts a subject and a message at the maximum length', function () {
     Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
-        ->callAction('sendEmail', ['subject' => str_repeat('s', ContactEmails::MAX_SUBJECT_LENGTH), 'message' => str_repeat('m', ContactEmails::MAX_MESSAGE_LENGTH)])
+        ->callAction('sendEmail', ['subject' => str_repeat('s', ContactEmails::MAX_SUBJECT_LENGTH), 'message' => '<p>'.str_repeat('m', ContactEmails::MAX_MESSAGE_LENGTH).'</p>'])
         ->assertHasNoActionErrors();
 
     expect(OutboundEmail::sole()->status)->toBe(OutboundEmailStatus::Sent);

@@ -142,7 +142,7 @@ it('keeps payloads typed as markup inert in the mail and in the deal feed', func
     ($this->as)($this->mia);
 
     Livewire::test(ViewDeal::class, ['record' => $this->deal->getRouteKey()])
-        ->callAction('sendEmail', ['subject' => 'Hi', 'message' => "Hello\n\n{$payload}", 'contact_id' => $this->zoe->id])
+        ->callAction('sendEmail', ['subject' => 'Hi', 'message' => richTextDoc('Hello', $payload), 'contact_id' => $this->zoe->id])
         ->assertHasNoActionErrors();
 
     $html = dealAbuseSent()[0]->getHtmlBody();

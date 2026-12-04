@@ -135,7 +135,7 @@ it('keeps payloads typed as markup inert in the mail and in the contact feed', f
     ($this->as)($this->mia);
 
     Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
-        ->callAction('sendEmail', ['subject' => $payload, 'message' => "Hello\n\n{$payload}"])
+        ->callAction('sendEmail', ['subject' => $payload, 'message' => richTextDoc('Hello', $payload)])
         ->assertHasNoActionErrors();
 
     $html = contactAbuseSent()[0]->getHtmlBody();
@@ -148,11 +148,30 @@ it('keeps payloads typed as markup inert in the mail and in the contact feed', f
     SecurityPayloads::assertHtmlIsInert(Livewire::test(ContactActivityFeed::class, ['record' => $this->zoe])->html(), $payload);
 })->with(SecurityPayloads::xss());
 
+it('keeps raw HTML forged into the editor state out of the mail', function () {
+    ($this->as)($this->mia);
+
+    Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
+        ->callAction('sendEmail', ['subject' => 'Hi', 'message' => '<p onclick="x()" style="position:fixed">Hi</p><img src="https://evil.example/p.gif"><script>alert(1)</script><a href="javascript:alert(1)">x</a>'])
+        ->assertHasNoActionErrors();
+
+    $mail = contactAbuseSent()[0];
+
+    $fragment = preg_replace('/<body[^>]*>/', '', $mail->getHtmlBody());
+
+    expect($fragment)
+        ->not->toMatch('/<(script|img|style)\b/i')
+        ->not->toMatch('/\son\w+=/i')
+        ->not->toMatch('/style=/i')
+        ->not->toMatch('/javascript:/i')
+        ->and($mail->getTextBody())->toBe("Hi\n\nx");
+});
+
 it('does not let a backslash or an image mark bring a link back in the mail', function (string $payload) {
     ($this->as)($this->mia);
 
     Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()])
-        ->callAction('sendEmail', ['subject' => 'Hi', 'message' => $payload])
+        ->callAction('sendEmail', ['subject' => 'Hi', 'message' => richTextDoc($payload)])
         ->assertHasNoActionErrors();
 
     expect(contactAbuseSent()[0]->getHtmlBody())

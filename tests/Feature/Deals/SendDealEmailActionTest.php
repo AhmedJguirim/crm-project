@@ -89,14 +89,14 @@ it('lets a member send an email from the deal page and logs it on the deal and t
         ->assertActionVisible('sendEmail')
         ->assertActionEnabled('sendEmail')
         ->mountAction('sendEmail')
-        ->assertSchemaStateSet(['subject' => '', 'message' => "Hello Zoé Martin,\n\n\n\nKind regards,\nMia Member", 'contact_id' => $this->zoe->id]);
+        ->assertSchemaStateSet(['subject' => '', 'message' => '<p>Hello Zoé Martin,</p><p></p><p>Kind regards,<br>Mia Member</p>', 'contact_id' => $this->zoe->id]);
 
     $action = $page->instance()->getMountedAction();
 
     expect($action->getModalHeading())->toBe('Email Zoé Martin')
         ->and($action->getModalDescription())->toBe('To zoe@client.test. Replies go to your email address. The email is logged on each contact and on this deal.');
 
-    $page->setActionData(['subject' => 'Proposal', 'message' => "Hi Zoé,\n\nThe quote is attached to the deal.\n\nMia", 'contact_id' => $this->zoe->id])
+    $page->setActionData(['subject' => 'Proposal', 'message' => '<p>Hi Zoé,</p><p>The quote is attached to the deal.</p><p>Mia</p>', 'contact_id' => $this->zoe->id])
         ->callMountedAction()
         ->assertHasNoActionErrors();
 

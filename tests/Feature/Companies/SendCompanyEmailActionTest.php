@@ -87,7 +87,7 @@ it('lets a member send an email from the company page and logs it on the contact
         ->assertActionVisible('sendEmail')
         ->assertActionEnabled('sendEmail')
         ->mountAction('sendEmail')
-        ->assertSchemaStateSet(['contact_id' => null, 'subject' => '', 'message' => "Hello,\n\n\n\nKind regards,\nMia Member"])
+        ->assertSchemaStateSet(['contact_id' => null, 'subject' => '', 'message' => '<p>Hello,</p><p></p><p>Kind regards,<br>Mia Member</p>'])
         ->assertSchemaComponentExists('contact_id', checkComponentUsing: fn (Select $select): bool => $select->getOptions() === [
             $this->paul->id => 'Paul Durand — paul@client.test',
             $this->zoe->id => 'Zoé Martin — zoe@client.test',
@@ -98,7 +98,7 @@ it('lets a member send an email from the company page and logs it on the contact
     expect($action->getModalHeading())->toBe('Email a contact of Initech')
         ->and($action->getModalDescription())->toBe('Replies go to your email address. The email is logged on each contact and on this company.');
 
-    $page->setActionData(['contact_id' => $this->zoe->id, 'subject' => 'Proposal', 'message' => "Hi Zoé,\n\nHere is the plan.\n\nMia"])
+    $page->setActionData(['contact_id' => $this->zoe->id, 'subject' => 'Proposal', 'message' => '<p>Hi Zoé,</p><p>Here is the plan.</p><p>Mia</p>'])
         ->callMountedAction()
         ->assertHasNoActionErrors();
 
@@ -137,6 +137,26 @@ it('lets a member send an email from the company page and logs it on the contact
     $this->company->contacts()->detach($this->zoe);
 
     Livewire::test(CompanyActivityFeed::class, ['record' => $this->company])->assertSee('Proposal');
+});
+
+it('sends the same formatted body to To and Cc and logs the same text on each contact', function () {
+    ($this->page)()
+        ->callAction('sendEmail', [
+            'contact_id' => $this->zoe->id,
+            'cc_contact_ids' => [$this->paul->id],
+            'subject' => 'Proposal',
+            'message' => '<p>Hi <strong>all</strong>,</p><ul><li><p>Call me</p></li></ul>',
+        ])
+        ->assertHasNoActionErrors();
+
+    $sent = companyActionSentMessages();
+    $text = "Hi all,\n\n- Call me";
+
+    expect($sent)->toHaveCount(1)
+        ->and(collect($sent[0]->getCc())->map->getAddress()->all())->toBe(['paul@client.test'])
+        ->and($sent[0]->getHtmlBody())->toContain('<p>Hi <strong>all</strong>,</p><ul><li><p>Call me</p></li></ul>')
+        ->and($sent[0]->getTextBody())->toBe($text)
+        ->and(Activity::query()->pluck('notes')->all())->toBe([$text, $text]);
 });
 
 it('preselects the only mailable contact', function () {

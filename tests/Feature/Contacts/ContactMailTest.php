@@ -68,7 +68,7 @@ beforeEach(function () {
 });
 
 it('queues the mail, sends it to the contact address and logs the Email activity', function () {
-    $row = app(ContactEmails::class)->queue($this->zoe, $this->mia, " Next steps \n", "Hi Zoé,\n\nHere is the plan.\nCall me.\n\nMia\n");
+    $row = app(ContactEmails::class)->queue($this->zoe, $this->mia, " Next steps \n", '<p>Hi Zoé,</p><p>Here is the plan.<br>Call me.</p><p>Mia</p>');
 
     $ledger = OutboundEmail::forOrganization($this->acme->id)->get();
     $sent = contactMailSent();
@@ -101,7 +101,8 @@ it('queues the mail, sends it to the contact address and logs the Email activity
         ->and($message->getAttachments())->toBe([])
         ->and($message->getSubject())->toBe('Next steps')
         ->and($message->getHtmlBody())->toContain('Here is the plan.<br')
-        ->and($message->getHtmlBody())->toContain('Call me.');
+        ->and($message->getHtmlBody())->toContain('Call me.')
+        ->and($message->getTextBody())->toBe("Hi Zoé,\n\nHere is the plan.\nCall me.\n\nMia");
 
     $activity = Activity::forOrganization($this->acme->id)->sole();
 
@@ -114,13 +115,17 @@ it('queues the mail, sends it to the contact address and logs the Email activity
         ->and($activity->notes)->toBe("Hi Zoé,\n\nHere is the plan.\nCall me.\n\nMia");
 });
 
-it('splits the message into paragraphs of trimmed lines', function () {
-    expect(ContactMail::paragraphs("  Hi  \r\n  there \r\n\r\n\r\n\r\nBye\n\nEnd\n \nEnd2"))->toBe([['Hi', 'there'], ['Bye'], ['End', 'End2']])
-        ->and(ContactMail::paragraphs("\n\n  \n"))->toBe([]);
+it('turns the message into paragraphs of trimmed lines in the text part and the notes', function () {
+    app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hello', '<p>  Hi  <br>  there </p><p></p><p></p><p>Bye</p><p>End<br> <br>End2</p>');
+
+    $expected = "Hi\nthere\n\nBye\n\nEnd\n\nEnd2";
+
+    expect(contactMailSent()[0]->getTextBody())->toBe($expected)
+        ->and(Activity::forOrganization($this->acme->id)->sole()->notes)->toBe($expected);
 });
 
 it('keeps a single line break as a break and a blank line as a new paragraph in the HTML', function () {
-    app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hello', "Line one\nLine two\n\nSecond paragraph");
+    app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hello', '<p>Line one<br>Line two</p><p>Second paragraph</p>');
 
     $html = contactMailSent()[0]->getHtmlBody();
 

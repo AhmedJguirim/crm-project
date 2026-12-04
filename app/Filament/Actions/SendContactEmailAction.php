@@ -2,12 +2,15 @@
 
 namespace App\Filament\Actions;
 
+use App\Filament\Support\GuardedRichEditor;
 use App\Filament\Support\RecordKeyField;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\User;
 use App\Services\Contacts\ContactEmails;
+use App\Support\Mail\ContactMailBody;
+use App\Support\Mail\ContactMailBodyRule;
 use App\Support\Mail\ContactMailLimits;
 use App\Support\Mail\EmailSuppression;
 use App\Support\NotificationText;
@@ -15,7 +18,6 @@ use App\Support\Security\SecurityLog;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
@@ -26,7 +28,7 @@ use Throwable;
 
 /**
  * The Send email action shared by View contact (FEAT-176), View deal (FEAT-189) and Edit company (FEAT-194): a
- * plain-text mail queued to a contact's own address, with up to `MAX_CC` other contacts copied (FEAT-195 on the
+ * rich-text mail (sanitised on the server, FEAT-190) queued to a contact's own address, with up to `MAX_CC` other contacts copied (FEAT-195 on the
  * company page, FEAT-196 on View contact and View deal: contacts sharing a company with the contact, or contacts of
  * the deal's company). The recipients are never taken from the form data.
  */
@@ -136,14 +138,14 @@ final class SendContactEmailAction
                     'contact_id' => count($options) === 1 ? array_key_first($options) : null,
                     'cc_contact_ids' => [],
                     'subject' => '',
-                    'message' => "Hello,\n\n\n\nKind regards,\n".auth()->user()->name,
+                    'message' => '<p>Hello,</p><p></p><p>Kind regards,<br>'.e(auth()->user()->name).'</p>',
                 ];
             })
             ->action(fn (array $data, Company $record) => self::sendForCompany($record->refresh(), $data));
     }
 
     /**
-     * Queues a plain-text mail to the contact's own address (FEAT-176). The contact is refused, with a notification and
+     * Queues a rich-text mail to the contact's own address (FEAT-176, body FEAT-190: refused here when the sanitised body is empty or too long). The contact is refused, with a notification and
      * nothing written, when it was merged or deleted, has no address, the address is marked "Do not email" or a mail
      * cap is reached. The counters are given back if queuing fails. Authorization is the action's `update` check,
      * re-run by Filament when the action is called. A deal or company, when given, is linked to the logged Email activity.
@@ -234,6 +236,14 @@ final class SendContactEmailAction
             }
 
             $seen[$address] = true;
+        }
+
+        $bodyProblem = ContactMailBody::problem((string) $data['message']);
+
+        if ($bodyProblem !== null) {
+            self::refuse('Email not sent', $bodyProblem);
+
+            return;
         }
 
         $recipients = 1 + count($ccContacts);
@@ -574,7 +584,7 @@ final class SendContactEmailAction
     }
 
     /**
-     * @return list<TextInput|Textarea>
+     * @return list<TextInput|GuardedRichEditor>
      */
     private static function fields(): array
     {
@@ -585,11 +595,13 @@ final class SendContactEmailAction
                 ->maxLength(ContactEmails::MAX_SUBJECT_LENGTH)
                 ->rules(['not_regex:/[\r\n]/'])
                 ->validationMessages(['not_regex' => 'The subject must be one line.']),
-            Textarea::make('message')
+            GuardedRichEditor::make('message')
                 ->label('Message')
-                ->required()
-                ->rows(10)
-                ->maxLength(ContactEmails::MAX_MESSAGE_LENGTH),
+                ->markAsRequired()
+                ->toolbarButtons([['bold', 'italic', 'underline', 'link'], ['bulletList', 'orderedList', 'blockquote'], ['undo', 'redo']])
+                ->fileAttachments(false)
+                ->linkProtocols(['http', 'https', 'mailto'])
+                ->rule(fn (GuardedRichEditor $component): ContactMailBodyRule => new ContactMailBodyRule($component)),
         ];
     }
 
@@ -602,7 +614,7 @@ final class SendContactEmailAction
     {
         return [
             'subject' => '',
-            'message' => "Hello {$contact->name},\n\n\n\nKind regards,\n".auth()->user()->name,
+            'message' => '<p>Hello '.e($contact->name).',</p><p></p><p>Kind regards,<br>'.e(auth()->user()->name).'</p>',
         ];
     }
 

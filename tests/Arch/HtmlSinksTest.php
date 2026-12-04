@@ -8,6 +8,12 @@ use Symfony\Component\Finder\Finder;
 function htmlSinkAllowList(): array
 {
     return [
+        'resources/views/emails/contact-html.blade.php' => [
+            'raw-echo' => 'the message body sanitised by ContactMailBody::sanitize() (p, br, strong, em, u, a[href http/https/mailto], ul, ol, li, blockquote; no style, no img) in ContactMail::content(); ContactMailBodyTest, ContactMailAbuseTest',
+        ],
+        'resources/views/emails/contact-text.blade.php' => [
+            'raw-echo' => 'the text/plain part of the contact mail from ContactMailBody::toText(), never rendered as HTML; ContactMailBodyTest',
+        ],
         'app/Http/Controllers/LegalPageController.php' => [
             'markdown' => 'legal text from the committed resources/markdown files, raw HTML stripped and unsafe links dropped; XssRenderingTest',
             'html-string' => 'legal text from the committed resources/markdown files, raw HTML stripped and unsafe links dropped; XssRenderingTest',

@@ -51,16 +51,28 @@ test('the invitation mail shows names as typed', function () {
 });
 
 test('the contact mail shows the message as typed', function () {
-    $mail = new ContactMail(1, $this->acme->id, 'Hi', "[x](https://evil.example) and <b>x</b>\nsecond line\n\n\\[y](https://evil.example/b)");
+    $mail = new ContactMail(1, $this->acme->id, 'Hi', '<p>[x](https://evil.example) and &lt;b&gt;x&lt;/b&gt;</p>');
     $content = $mail->content();
-    $rendered = app(Markdown::class)->render($content->markdown, $content->with);
+    $rendered = view($content->view, $content->with)->render();
 
-    expect((string) $rendered)
-        ->not->toContain('<a href="https://evil.example')
+    expect($rendered)
         ->not->toContain('href="https://evil.example')
         ->not->toContain('<b>')
         ->toContain('[x](https://evil.example) and &lt;b&gt;x&lt;/b&gt;')
-        ->toContain('second line');
+        ->and(view($content->text, $content->with)->render())->toBe('[x](https://evil.example) and <b>x</b>');
+});
+
+test('the contact mail sanitises the stored body again when it renders', function () {
+    $mail = new ContactMail(1, $this->acme->id, 'Hi', '<p onclick="x()" style="color:red">Hi <a href="javascript:alert(1)">x</a></p><script>alert(1)</script><img src="https://evil.example/p.gif">');
+    $content = $mail->content();
+    $rendered = view($content->view, $content->with)->render();
+
+    expect($rendered)
+        ->not->toMatch('/<(script|img)\b/i')
+        ->not->toContain('onclick')
+        ->not->toContain('javascript:')
+        ->not->toContain('color:red')
+        ->and($content->with['bodyText'])->toBe('Hi x');
 });
 
 test('task reminder mails show the title as typed', function (string $notification, string $line) {

@@ -11,6 +11,7 @@ use App\Models\Deal;
 use App\Models\OutboundEmail;
 use App\Models\OutboundEmailCc;
 use App\Models\User;
+use App\Support\Mail\ContactMailBody;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +20,7 @@ use Illuminate\Support\Facades\Validator;
 use InvalidArgumentException;
 
 /**
- * The server-side entry point that queues a plain-text mail to a contact's address (FEAT-176): writes the ledger row,
+ * The server-side entry point that queues a rich-text mail to a contact's address (FEAT-176, FEAT-190: the body is checked and sanitised here): writes the ledger row,
  * then queues `ContactMail`, which re-reads everything in the organization at delivery. The recipient is always the
  * contact's own email, never a caller-supplied address. It checks neither suppression nor the caps up front (the
  * caller refuses with messages; delivery re-checks suppression).
@@ -81,7 +82,7 @@ final class ContactEmails
             return $email;
         });
 
-        Mail::queue(new ContactMail($email->id, $contact->organization_id, $subject, $message, $deal?->getKey(), $company?->getKey()));
+        Mail::queue(new ContactMail($email->id, $contact->organization_id, $subject, ContactMailBody::sanitize($message), $deal?->getKey(), $company?->getKey()));
 
         return $email;
     }
@@ -176,7 +177,7 @@ final class ContactEmails
             throw new InvalidArgumentException('Invalid subject.');
         }
 
-        if ($message === '' || mb_strlen($message) > self::MAX_MESSAGE_LENGTH) {
+        if (ContactMailBody::problem($message) !== null) {
             throw new InvalidArgumentException('Invalid message.');
         }
     }

@@ -14,6 +14,7 @@ use App\Models\Organization;
 use App\Models\OutboundEmail;
 use App\Models\OutboundEmailCc;
 use App\Models\User;
+use App\Support\Mail\ContactMailBody;
 use App\Support\Mail\EmailSuppression;
 use App\Support\NotificationText;
 use App\Support\Tenancy\TenantContext;
@@ -33,7 +34,8 @@ use Illuminate\Mail\SentMessage;
 use Throwable;
 
 /**
- * The plain-text mail a member sends to a contact from the contact's page (FEAT-176). Like `InvoiceMail`, the queued
+ * The rich-text mail a member sends to a contact from the contact's page (FEAT-176, body FEAT-190: the queued HTML is
+ * sanitised on queue and again on render, with a plain-text part). Like `InvoiceMail`, the queued
  * payload holds ids and the user's text only (no model) and is encrypted; at delivery everything is read again inside
  * the organization, and a delivery that is no longer allowed ends as a cancelled ledger row with a reason, never as a
  * failing job. A row that left `queued` is never sent twice. A delivered mail logs an Email activity on the contact, linked to the deal (FEAT-189) or the company (FEAT-194) it was sent from when that deal or company still exists; a deleted deal or company never cancels the mail. A
@@ -63,7 +65,7 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
         public int $outboundEmailId,
         public int $organizationId,
         public string $subjectLine,
-        public string $messageText,
+        public string $messageHtml,
         public ?int $dealId = null,
         public ?int $companyId = null,
     ) {}
@@ -184,34 +186,13 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
 
     public function content(): Content
     {
+        $body = ContactMailBody::sanitize($this->messageHtml);
+
         return new Content(
-            markdown: 'emails.contact',
-            with: ['paragraphs' => self::paragraphs($this->messageText)],
+            view: 'emails.contact-html',
+            text: 'emails.contact-text',
+            with: ['body' => $body, 'bodyText' => ContactMailBody::toText($body)],
         );
-    }
-
-    /**
-     * The message as paragraphs of lines: blank lines separate paragraphs, every line is trimmed, empty lines and
-     * paragraphs are dropped.
-     *
-     * @return list<list<string>>
-     */
-    public static function paragraphs(string $message): array
-    {
-        $paragraphs = [];
-
-        foreach (preg_split('/\R{2,}/', trim($message)) ?: [] as $paragraph) {
-            $lines = array_values(array_filter(
-                array_map('trim', preg_split('/\R/', $paragraph) ?: []),
-                fn (string $line): bool => $line !== '',
-            ));
-
-            if ($lines !== []) {
-                $paragraphs[] = $lines;
-            }
-        }
-
-        return $paragraphs;
     }
 
     /**
@@ -230,7 +211,7 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             'type' => ActivityType::Email,
             'occurred_at' => now(),
             'subject' => $this->subjectLine,
-            'notes' => trim($this->messageText),
+            'notes' => ContactMailBody::toText(ContactMailBody::sanitize($this->messageHtml)),
         ]));
     }
 

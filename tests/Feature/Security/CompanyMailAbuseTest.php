@@ -153,7 +153,7 @@ it('keeps payloads typed as markup inert in the mail, the select label and the c
         expect($page->html())->not->toContain($marker);
     }
 
-    $page->setActionData(['contact_id' => $this->zoe->id, 'subject' => 'Hi', 'message' => "Hello\n\n{$payload}"])
+    $page->setActionData(['contact_id' => $this->zoe->id, 'subject' => 'Hi', 'message' => richTextDoc('Hello', $payload)])
         ->callMountedAction()
         ->assertHasNoActionErrors();
 
