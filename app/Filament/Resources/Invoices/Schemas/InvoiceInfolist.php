@@ -7,6 +7,7 @@ use App\Enums\InvoicePaymentKind;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
 use App\Models\InvoicePayment;
+use App\Models\OutboundEmail;
 use App\Support\Tenancy\CurrentOrganization;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
@@ -178,6 +179,38 @@ class InvoiceInfolist
                                     ->placeholder('—'),
 
                                 TextEntry::make('recordedBy.name')
+                                    ->placeholder('—'),
+                            ]),
+                    ]),
+
+                Section::make('Emails')
+                    ->visible(fn (Invoice $record): bool => $record->outboundEmails()->exists())
+                    ->description(fn (Invoice $record): ?string => $record->outboundEmails()->count() > 50 ? 'The 50 most recent emails are shown.' : null)
+                    ->schema([
+                        RepeatableEntry::make('outboundEmails')
+                            ->hiddenLabel()
+                            ->state(fn (Invoice $record) => $record->outboundEmails()->with('sender')->latest('created_at')->latest('id')->limit(50)->get())
+                            ->table([
+                                TableColumn::make('Date'),
+                                TableColumn::make('To'),
+                                TableColumn::make('Sent by'),
+                                TableColumn::make('Status'),
+                                TableColumn::make('Detail'),
+                            ])
+                            ->schema([
+                                TextEntry::make('created_at')
+                                    ->dateTime('M j, Y g:i A'),
+
+                                TextEntry::make('recipient_email'),
+
+                                TextEntry::make('sender.name')
+                                    ->placeholder('Deleted user'),
+
+                                TextEntry::make('status')
+                                    ->badge(),
+
+                                TextEntry::make('status_reason')
+                                    ->state(fn (OutboundEmail $record): ?string => $record->statusReasonText())
                                     ->placeholder('—'),
                             ]),
                     ]),

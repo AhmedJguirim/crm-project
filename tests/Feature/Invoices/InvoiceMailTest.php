@@ -6,6 +6,7 @@ use App\Enums\MailPriority;
 use App\Enums\OrganizationRole;
 use App\Enums\OutboundEmailKind;
 use App\Enums\OutboundEmailStatus;
+use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Mail\InvoiceMail;
 use App\Models\Activity;
 use App\Models\Contact;
@@ -21,7 +22,9 @@ use App\Support\Mail\MailBudget;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Notifications\Events\NotificationSending;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -370,4 +373,153 @@ it('keeps the sent ledger row when the activity cannot be written', function () 
     expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
         ->and(invoiceMailSent())->toHaveCount(1)
         ->and(Activity::withoutGlobalScopes()->count())->toBe(0);
+});
+
+/*
+ * FEAT-188: the sender is told in the bell when a delivery ends not sent or failed.
+ */
+function invoiceMailQueuedRow(object $t): OutboundEmail
+{
+    return OutboundEmail::factory()->create([
+        'organization_id' => $t->acme->id,
+        'sender_id' => $t->mia->id,
+        'invoice_id' => $t->invoice->id,
+        'contact_id' => $t->zoe->id,
+        'recipient_email' => 'zoe@client.test',
+    ]);
+}
+
+it('tells the sender once when the delivery is cancelled, without the address', function (Closure $change, string $title, string $body, bool $withAction) {
+    $row = invoiceMailQueuedRow($this);
+    $invoiceUrl = InvoiceResource::getUrl('view', ['record' => $this->invoice], tenant: $this->acme);
+
+    $change($this);
+
+    Mail::queue(new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'));
+
+    $notifications = $this->mia->notifications()->get();
+    $data = $notifications->first()->data;
+
+    expect($notifications)->toHaveCount(1)
+        ->and($data['title'])->toBe($title)
+        ->and($data['body'])->toBe($body)
+        ->and($data['status'])->toBe('warning')
+        ->and(json_encode($data))->not->toContain('zoe@client.test')
+        ->and($this->olga->notifications()->count())->toBe(0)
+        ->and(invoiceMailSent())->toBe([]);
+
+    if ($withAction) {
+        expect($data['actions'])->toHaveCount(1)
+            ->and($data['actions'][0]['label'])->toBe('View invoice')
+            ->and($data['actions'][0]['url'])->toBe($invoiceUrl);
+
+        return;
+    }
+
+    expect($data['actions'])->toBe([]);
+})->with([
+    'the invoice was cancelled' => [fn ($t) => $t->invoice->update(['status' => InvoiceStatus::Cancelled]), 'Invoice INV-2026-001 was not emailed', 'The invoice was cancelled before the email left.', true],
+    'the contact is marked do not email' => [fn ($t) => $t->zoe->update(['do_not_email' => true]), 'Invoice INV-2026-001 was not emailed', 'The address is marked "Do not email" on a contact.', true],
+    'the daily budget is spent' => [function () {
+        config(['mail.budget.daily' => 1]);
+        MailBudget::claim(MailPriority::Standard);
+    }, 'Invoice INV-2026-001 was not emailed', 'The app had reached its email limit. Send it again later.', true],
+    'the invoice was deleted' => [fn ($t) => $t->invoice->delete(), 'An invoice was not emailed', 'The invoice was deleted before the email left.', false],
+]);
+
+it('tells nobody when the sender has no access left', function (Closure $change, string $reason) {
+    $row = invoiceMailQueuedRow($this);
+
+    $change($this);
+
+    Mail::queue(new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'));
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Cancelled)
+        ->and($row->fresh()->status_reason)->toBe($reason)
+        ->and($this->mia->notifications()->count())->toBe(0)
+        ->and($this->olga->notifications()->count())->toBe(0);
+})->with([
+    'the sender was removed' => [fn ($t) => $t->acme->members()->detach($t->mia->id), OutboundEmail::REASON_SENDER_NOT_MEMBER],
+    'the organization was deleted' => [fn ($t) => $t->acme->delete(), OutboundEmail::REASON_ORGANIZATION_DELETED],
+]);
+
+it('tells nobody when the sender account is gone', function () {
+    $row = invoiceMailQueuedRow($this);
+    $row->update(['sender_id' => null]);
+
+    Mail::queue(new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'));
+
+    expect($row->fresh()->status_reason)->toBe(OutboundEmail::REASON_SENDER_NOT_MEMBER)
+        ->and(DB::table('notifications')->count())->toBe(0);
+});
+
+it('tells the sender when the delivery failed, without any tenant context and without the address', function () {
+    $row = invoiceMailQueuedRow($this);
+
+    (new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'))->failed(new RuntimeException('550 zoe@client.test rejected'));
+
+    $data = $this->mia->notifications()->get()->first()->data;
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Failed)
+        ->and($row->fresh()->status_reason)->toBe(OutboundEmail::REASON_TRANSPORT)
+        ->and($this->mia->notifications()->count())->toBe(1)
+        ->and($data['title'])->toBe('Invoice INV-2026-001 was not emailed')
+        ->and($data['body'])->toBe('The mail server did not accept it. Check the address and send it again.')
+        ->and($data['status'])->toBe('danger')
+        ->and($data['actions'][0]['label'])->toBe('View invoice')
+        ->and($data['actions'][0]['url'])->toBe(InvoiceResource::getUrl('view', ['record' => $this->invoice], tenant: $this->acme))
+        ->and(json_encode($data))->not->toContain('zoe@client.test')->not->toContain('rejected');
+});
+
+it('tells nobody when a failed delivery had no queued row left, or a sender no longer a member', function () {
+    $sent = OutboundEmail::factory()->sent()->create(['organization_id' => $this->acme->id, 'sender_id' => $this->mia->id, 'invoice_id' => $this->invoice->id]);
+    (new InvoiceMail($sent->id, $this->acme->id, 'Invoice', 'Hi'))->failed(new RuntimeException('late'));
+    (new InvoiceMail(999999, $this->acme->id, 'Invoice', 'Hi'))->failed(new RuntimeException('none'));
+
+    $row = invoiceMailQueuedRow($this);
+    $this->acme->members()->detach($this->mia->id);
+    (new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'))->failed(new RuntimeException('boom'));
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Failed)
+        ->and(DB::table('notifications')->count())->toBe(0);
+});
+
+it('tells nobody when the mail is delivered', function () {
+    $row = app(InvoiceEmails::class)->queue($this->invoice, $this->mia, 'zoe@client.test', 'Invoice', 'Hi');
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and(DB::table('notifications')->count())->toBe(0);
+});
+
+it('does not fail the job nor change the ledger row when the notification cannot be written', function () {
+    Event::listen(NotificationSending::class, fn () => throw new RuntimeException('bell down'));
+
+    $row = invoiceMailQueuedRow($this);
+    $this->invoice->update(['status' => InvoiceStatus::Cancelled]);
+
+    Mail::queue(new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'));
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Cancelled)
+        ->and($row->fresh()->status_reason)->toBe(OutboundEmail::REASON_INVOICE_CANCELLED)
+        ->and(DB::table('notifications')->count())->toBe(0);
+});
+
+it('does not fail the job when the notification cannot be written after the last attempt', function () {
+    Event::listen(NotificationSending::class, fn () => throw new RuntimeException('bell down'));
+
+    $row = invoiceMailQueuedRow($this);
+
+    (new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'))->failed(new RuntimeException('boom'));
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Failed);
+});
+
+it('shows an invoice number written as markup as text in the bell', function () {
+    $this->invoice->update(['invoice_number' => '<b>INV</b>']);
+    $row = invoiceMailQueuedRow($this);
+    $this->invoice->update(['status' => InvoiceStatus::Cancelled]);
+
+    Mail::queue(new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'));
+
+    expect($this->mia->notifications()->first()->data['title'])->toBe('Invoice &lt;b&gt;INV&lt;/b&gt; was not emailed');
 });

@@ -58,6 +58,25 @@ class OutboundEmail extends Model
     }
 
     /**
+     * The sentence telling why the email did not leave, or null when there is no known reason (one wording for the
+     * invoice's list and the sender's notification).
+     */
+    public function statusReasonText(): ?string
+    {
+        return match ($this->status_reason) {
+            self::REASON_INVOICE_MISSING => 'The invoice was deleted before the email left.',
+            self::REASON_INVOICE_CANCELLED => 'The invoice was cancelled before the email left.',
+            self::REASON_ORGANIZATION_DELETED => 'The organization was deleted before the email left.',
+            self::REASON_SENDER_NOT_MEMBER => 'The sender was no longer a member of the organization.',
+            self::REASON_SUPPRESSED => 'The address is marked "Do not email" on a contact.',
+            self::REASON_ATTACHMENT_TOO_LARGE => 'The invoice PDF is larger than 5 MB.',
+            self::REASON_BUDGET => 'The app had reached its email limit. Send it again later.',
+            self::REASON_TRANSPORT => 'The mail server did not accept it. Check the address and send it again.',
+            default => null,
+        };
+    }
+
+    /**
      * @return BelongsTo<User, $this>
      */
     public function sender(): BelongsTo

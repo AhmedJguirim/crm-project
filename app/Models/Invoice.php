@@ -116,6 +116,16 @@ class Invoice extends Model
     }
 
     /**
+     * The sent-mail ledger rows of the invoice (FEAT-188), read through the organization scope.
+     *
+     * @return HasMany<OutboundEmail, $this>
+     */
+    public function outboundEmails(): HasMany
+    {
+        return $this->hasMany(OutboundEmail::class);
+    }
+
+    /**
      * The lines of the invoice in their order (only `App\Services\Invoices\InvoiceLines` writes them).
      *
      * @return HasMany<InvoiceLine, $this>

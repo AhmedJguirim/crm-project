@@ -5,6 +5,7 @@ namespace App\Mail;
 use App\Enums\ActivityType;
 use App\Enums\InvoiceStatus;
 use App\Enums\OutboundEmailStatus;
+use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Jobs\Middleware\WithTenantContext;
 use App\Models\Activity;
 use App\Models\Invoice;
@@ -13,6 +14,10 @@ use App\Models\OutboundEmail;
 use App\Models\User;
 use App\Services\Invoices\InvoicePdf;
 use App\Support\Mail\EmailSuppression;
+use App\Support\NotificationText;
+use App\Support\Tenancy\TenantContext;
+use Filament\Actions\Action;
+use Filament\Notifications\Notification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Mail\Factory;
 use Illuminate\Contracts\Mail\Mailer;
@@ -32,7 +37,8 @@ use Throwable;
  * The queued payload holds ids and the user's text only (no model: a tenant model restored in a worker has no tenant
  * context) and is encrypted. At delivery everything is read again inside the organization, and a delivery that is no
  * longer allowed ends as a cancelled ledger row with a reason, never as a failing job. A row that left `queued` is
- * never sent twice. A delivered mail logs an Email activity on the billing contact and deal.
+ * never sent twice. A delivered mail logs an Email activity on the billing contact and deal. A delivery that ends not
+ * sent or failed tells its sender in the bell, without the address.
  */
 final class InvoiceMail extends Mailable implements ShouldBeEncrypted, ShouldQueue, ShouldQueueAfterCommit
 {
@@ -140,14 +146,21 @@ final class InvoiceMail extends Mailable implements ShouldBeEncrypted, ShouldQue
      */
     public function failed(Throwable $exception): void
     {
-        OutboundEmail::forOrganization($this->organizationId)
+        $email = OutboundEmail::forOrganization($this->organizationId)
             ->whereKey($this->outboundEmailId)
             ->where('status', OutboundEmailStatus::Queued)
-            ->first()
-            ?->update([
-                'status' => OutboundEmailStatus::Failed,
-                'status_reason' => OutboundEmail::REASON_TRANSPORT,
-            ]);
+            ->first();
+
+        if ($email === null) {
+            return;
+        }
+
+        $email->update([
+            'status' => OutboundEmailStatus::Failed,
+            'status_reason' => OutboundEmail::REASON_TRANSPORT,
+        ]);
+
+        $this->notifySender($email);
     }
 
     public function envelope(): Envelope
@@ -211,6 +224,44 @@ final class InvoiceMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             'status_reason' => $reason,
         ]);
 
+        $this->notifySender($email);
+
         return null;
+    }
+
+    /**
+     * Tells the sender in the bell that the row just ended not sent or failed (FEAT-188): only a sender who still
+     * exists and is still a member of the organization, never the recipient's address, and a notification that cannot
+     * be written is reported and never fails the job or touches the ledger row.
+     */
+    private function notifySender(OutboundEmail $email): void
+    {
+        rescue(fn () => app(TenantContext::class)->run($this->organizationId, function () use ($email): void {
+            $organization = Organization::query()->find($this->organizationId);
+            $sender = $email->sender_id === null ? null : User::query()->find($email->sender_id);
+
+            if ($organization === null || $sender === null || ! $organization->hasMember($sender)) {
+                return;
+            }
+
+            $invoice = Invoice::query()->find($email->invoice_id);
+            $failed = $email->status === OutboundEmailStatus::Failed;
+
+            $notification = Notification::make()
+                ->title(NotificationText::plain($invoice === null ? 'An invoice was not emailed' : "Invoice {$invoice->invoice_number} was not emailed"))
+                ->body(NotificationText::plain($email->statusReasonText() ?? 'The email was not sent.'));
+
+            $failed ? $notification->danger() : $notification->warning();
+
+            if ($invoice !== null) {
+                $notification->actions([
+                    Action::make('viewInvoice')
+                        ->label('View invoice')
+                        ->url(InvoiceResource::getUrl('view', ['record' => $invoice], tenant: $organization)),
+                ]);
+            }
+
+            $notification->sendToDatabase($sender);
+        }));
     }
 }

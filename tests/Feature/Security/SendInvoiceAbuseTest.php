@@ -2,8 +2,10 @@
 
 use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
+use App\Enums\OutboundEmailStatus;
 use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Filament\Resources\Invoices\Pages\ViewInvoice;
+use App\Mail\InvoiceMail;
 use App\Models\Activity;
 use App\Models\Contact;
 use App\Models\Invoice;
@@ -15,6 +17,7 @@ use Filament\Facades\Filament;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
@@ -212,4 +215,96 @@ it('counts the cap of an organization per organization, not for the whole app', 
     Livewire::test(ViewInvoice::class, ['record' => $invoice->id])->callAction('sendInvoice', abuseData())->assertHasNoActionErrors();
 
     expect(abuseSentMessages())->toBe(1);
+});
+
+/*
+ * FEAT-188: the invoice's Emails list and the sender's bell notification.
+ */
+function abuseViewText(Invoice $invoice): string
+{
+    $html = Livewire::test(ViewInvoice::class, ['record' => $invoice->id])->assertSuccessful()->html();
+
+    return html_entity_decode(strip_tags(preg_replace('#<(style|script)\b.*?</\1>#s', '', $html)), ENT_QUOTES | ENT_HTML5);
+}
+
+it('does not list the ledger row of another organization that points at our invoice', function () {
+    $invoice = ($this->makeInvoice)();
+    OutboundEmail::factory()->sent()->create([
+        'organization_id' => $this->globex->id,
+        'invoice_id' => $invoice->id,
+        'recipient_email' => 'spy@globex.test',
+    ]);
+    ($this->as)($this->olga);
+
+    $text = abuseViewText($invoice);
+
+    expect($text)->not->toContain('spy@globex.test')->not->toContain('Emails');
+});
+
+it('tells a sender removed after queueing nothing', function () {
+    $invoice = ($this->makeInvoice)();
+    $row = OutboundEmail::factory()->create([
+        'organization_id' => $this->acme->id,
+        'sender_id' => $this->mia->id,
+        'invoice_id' => $invoice->id,
+        'recipient_email' => 'zoe@client.test',
+    ]);
+    $this->acme->members()->detach($this->mia->id);
+    $invoice->update(['status' => InvoiceStatus::Cancelled]);
+
+    Mail::queue(new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'));
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Cancelled)
+        ->and($row->fresh()->status_reason)->toBe(OutboundEmail::REASON_INVOICE_CANCELLED)
+        ->and(DB::table('notifications')->count())->toBe(0)
+        ->and(abuseSentMessages())->toBe(0);
+});
+
+it('notifies once when failed() runs twice or the delivery is retried after failed()', function () {
+    $invoice = ($this->makeInvoice)();
+    $row = OutboundEmail::factory()->create([
+        'organization_id' => $this->acme->id,
+        'sender_id' => $this->mia->id,
+        'invoice_id' => $invoice->id,
+        'recipient_email' => 'zoe@client.test',
+    ]);
+    $mail = new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi');
+
+    $mail->failed(new RuntimeException('boom'));
+    $mail->failed(new RuntimeException('boom'));
+    Mail::queue(new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'));
+
+    expect($this->mia->notifications()->count())->toBe(1)
+        ->and($row->fresh()->status)->toBe(OutboundEmailStatus::Failed)
+        ->and($row->fresh()->status_reason)->toBe(OutboundEmail::REASON_TRANSPORT)
+        ->and(abuseSentMessages())->toBe(0);
+});
+
+it('shows a recipient written as markup as text in the Emails list', function () {
+    $invoice = ($this->makeInvoice)();
+    OutboundEmail::factory()->sent()->create([
+        'organization_id' => $this->acme->id,
+        'sender_id' => $this->mia->id,
+        'invoice_id' => $invoice->id,
+        'recipient_email' => '"<b>x</b>"@client.test',
+    ]);
+    ($this->as)($this->olga);
+
+    $html = Livewire::test(ViewInvoice::class, ['record' => $invoice->id])->assertSuccessful()->html();
+
+    expect($html)->toContain('&lt;b&gt;x&lt;/b&gt;')->not->toContain('<b>x</b>');
+});
+
+it('keeps the recipient address out of the bell even when the address is hostile', function () {
+    $invoice = ($this->makeInvoice)();
+    $row = OutboundEmail::factory()->create([
+        'organization_id' => $this->acme->id,
+        'sender_id' => $this->mia->id,
+        'invoice_id' => $invoice->id,
+        'recipient_email' => '"<b>x</b>"@client.test',
+    ]);
+
+    (new InvoiceMail($row->id, $this->acme->id, 'Invoice', 'Hi'))->failed(new RuntimeException('550 "<b>x</b>"@client.test'));
+
+    expect(json_encode($this->mia->notifications()->first()->data))->not->toContain('client.test')->not->toContain('<b>');
 });
