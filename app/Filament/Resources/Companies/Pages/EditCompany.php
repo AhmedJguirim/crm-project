@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Companies\Pages;
 
 use App\Filament\Actions\LogActivityAction;
 use App\Filament\Actions\MergeCompaniesAction;
+use App\Filament\Actions\SendContactEmailAction;
 use App\Filament\Resources\Companies\CompanyResource;
 use App\Filament\Resources\Companies\Widgets\CompanyActivityFeed;
 use App\Filament\Support\Concerns\KeepsMergedRecordsReadOnly;
@@ -33,6 +34,7 @@ class EditCompany extends EditRecord
     {
         return [
             MergeCompaniesAction::mergedIntoLink(),
+            SendContactEmailAction::forCompany(),
             LogActivityAction::forCompany(),
             SegmentUsageGuard::protectDelete(DeleteAction::make()),
             RestoreAction::make(),

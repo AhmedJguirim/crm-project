@@ -8,6 +8,7 @@ use App\Enums\OutboundEmailStatus;
 use App\Filament\Resources\Contacts\ContactResource;
 use App\Mail\ContactMail;
 use App\Models\Activity;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Organization;
@@ -18,6 +19,7 @@ use App\Support\Mail\MailBudget;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 
 /**
@@ -369,4 +371,56 @@ it('never links the activity to a deal of another organization', function () {
 
     expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
         ->and(Activity::forOrganization($this->acme->id)->sole()->deal_id)->toBeNull();
+});
+
+it('carries the company id in an encrypted payload that still holds only ids and text', function () {
+    $mail = new ContactMail(7, $this->acme->id, 'Hi', 'Body', null, 3);
+
+    expect($mail->companyId)->toBe(3)
+        ->and($mail)->toBeInstanceOf(ShouldBeEncrypted::class)
+        ->and($mail)->toBeInstanceOf(ShouldQueueAfterCommit::class)
+        ->and(serialize($mail))->not->toContain('Acme Studio')
+        ->and((new ContactMail(7, $this->acme->id, 'Hi', 'Body'))->companyId)->toBeNull();
+});
+
+it('refuses a company that is not the contact company and queues nothing', function (Closure $company) {
+    Mail::fake();
+
+    expect(fn () => app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body', null, $company($this)))
+        ->toThrow(InvalidArgumentException::class, 'Invalid company.');
+
+    expect(OutboundEmail::withoutGlobalScopes()->count())->toBe(0);
+    Mail::assertNothingQueued();
+})->with([
+    'a company the contact is not linked to' => [fn ($t) => Company::factory()->create(['organization_id' => $t->acme->id])],
+    'a company of another organization with the pivot attached by hand' => [function ($t) {
+        $company = Company::factory()->create(['organization_id' => $t->globex->id]);
+        DB::table('company_contact')->insert(['company_id' => $company->id, 'contact_id' => $t->zoe->id]);
+
+        return $company;
+    }],
+]);
+
+it('queues with the company id and links the activity to the company', function () {
+    $company = Company::factory()->create(['organization_id' => $this->acme->id]);
+    $company->contacts()->attach($this->zoe);
+
+    app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body', null, $company);
+
+    $activity = Activity::forOrganization($this->acme->id)->sole();
+
+    expect(OutboundEmail::forOrganization($this->acme->id)->sole()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and($activity->company_id)->toBe($company->id)
+        ->and($activity->contact_id)->toBe($this->zoe->id)
+        ->and($activity->deal_id)->toBeNull();
+});
+
+it('never links the activity to a company of another organization', function () {
+    $foreign = Company::factory()->create(['organization_id' => $this->globex->id]);
+    $row = contactMailQueuedRow($this);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body', null, $foreign->id));
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and(Activity::forOrganization($this->acme->id)->sole()->company_id)->toBeNull();
 });

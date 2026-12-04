@@ -3,6 +3,7 @@
 namespace App\Filament\Actions;
 
 use App\Filament\Support\RecordKeyField;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\User;
@@ -19,11 +20,13 @@ use Filament\Support\Icons\Heroicon;
 use Throwable;
 
 /**
- * The Send email action shared by View contact (FEAT-176) and View deal (FEAT-189): a plain-text mail queued to a
- * contact's own address. The recipient is never taken from the form data.
+ * The Send email action shared by View contact (FEAT-176), View deal (FEAT-189) and Edit company (FEAT-194): a
+ * plain-text mail queued to a contact's own address. The recipient is never taken from the form data.
  */
 final class SendContactEmailAction
 {
+    private const int MAX_COMPANY_RECIPIENTS = 200;
+
     /**
      * The action of View contact: hidden for a merged or deleted contact, disabled while the address cannot be mailed.
      */
@@ -76,18 +79,62 @@ final class SendContactEmailAction
     }
 
     /**
+     * The action of Edit company: mails one picked contact of the company, read again on the server through the
+     * company's contacts. The form's `contact_id` only names which one; the address is never taken from the form.
+     */
+    public static function forCompany(): Action
+    {
+        return Action::make('sendEmail')
+            ->authorize('update')
+            ->label('Send email')
+            ->icon(Heroicon::OutlinedEnvelope)
+            ->color('gray')
+            ->visible(fn (Company $record): bool => ! $record->trashed() && ! $record->isMerged())
+            ->disabled(fn (Company $record): bool => self::companyRecipientOptions($record) === [])
+            ->tooltip(fn (Company $record): ?string => self::companyRecipientOptions($record) === [] ? 'Link a contact with an email address to this company first.' : null)
+            ->modalHeading(fn (Company $record): string => 'Email a contact of '.$record->name)
+            ->modalDescription('Replies go to your email address. The email is logged on the contact and on this company.')
+            ->modalSubmitActionLabel('Send')
+            ->schema([
+                RecordKeyField::select('contact_id')
+                    ->label('To')
+                    ->options(fn (Company $record): array => self::companyRecipientOptions($record))
+                    ->searchable()
+                    ->required()
+                    ->placeholder('Pick a contact')
+                    ->validationMessages([
+                        'required' => 'Pick a contact to email.',
+                        'in' => 'This contact can no longer be emailed from this company. Pick another one.',
+                    ]),
+                ...self::fields(),
+            ])
+            ->fillForm(function (Company $record): array {
+                $options = self::companyRecipientOptions($record);
+
+                return [
+                    'contact_id' => count($options) === 1 ? array_key_first($options) : null,
+                    'subject' => '',
+                    'message' => "Hello,\n\n\n\nKind regards,\n".auth()->user()->name,
+                ];
+            })
+            ->action(fn (array $data, Company $record) => self::sendForCompany($record->refresh(), $data));
+    }
+
+    /**
      * Queues a plain-text mail to the contact's own address (FEAT-176). The contact is refused, with a notification and
      * nothing written, when it was merged or deleted, has no address, the address is marked "Do not email" or a mail
      * cap is reached. The counters are given back if queuing fails. Authorization is the action's `update` check,
-     * re-run by Filament when the action is called. A deal, when given, is linked to the logged Email activity.
+     * re-run by Filament when the action is called. A deal or company, when given, is linked to the logged Email activity.
      *
      * @param  array<string, mixed>  $data
      */
-    public static function send(Contact $contact, array $data, ?Deal $deal = null): void
+    public static function send(Contact $contact, array $data, ?Deal $deal = null, ?Company $company = null): void
     {
         /** @var User $user */
         $user = auth()->user();
-        $context = ['contact_id' => $contact->getKey()] + ($deal === null ? [] : ['deal_id' => $deal->getKey()]);
+        $context = ['contact_id' => $contact->getKey()]
+            + ($deal === null ? [] : ['deal_id' => $deal->getKey()])
+            + ($company === null ? [] : ['company_id' => $company->getKey()]);
 
         if ($contact->isMerged()) {
             self::refuse('Email not sent', 'This contact was merged. Email the contact it was merged into.');
@@ -132,7 +179,7 @@ final class SendContactEmailAction
         }
 
         try {
-            app(ContactEmails::class)->queue($contact, $user, (string) $data['subject'], (string) $data['message'], $deal);
+            app(ContactEmails::class)->queue($contact, $user, (string) $data['subject'], (string) $data['message'], $deal, $company);
         } catch (Throwable $exception) {
             ContactMailLimits::release($contact->organization, $user);
 
@@ -179,6 +226,67 @@ final class SendContactEmailAction
         }
 
         self::send($contact, $data, $deal);
+    }
+
+    /**
+     * Mails one contact of the company, read again on the server (FEAT-194). Refused with a notification, nothing
+     * written or counted, when the company is deleted or merged, no contact was picked, or the picked contact is not
+     * (or no longer) one of the company's contacts; then `send()` applies the contact checks.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function sendForCompany(Company $company, array $data): void
+    {
+        if ($company->trashed() || $company->isMerged()) {
+            self::refuse('Email not sent', 'This company is deleted or merged. Email from a live company.');
+
+            return;
+        }
+
+        $picked = $data['contact_id'] ?? null;
+
+        if (! is_numeric($picked)) {
+            self::refuse('Email not sent', 'Pick a contact to email.');
+
+            return;
+        }
+
+        $contact = $company->contacts()->whereKey((int) $picked)->first();
+
+        if ($contact === null) {
+            self::refuse('Email not sent', 'This contact is no longer linked to this company. Pick another one.');
+
+            return;
+        }
+
+        self::send($contact, $data, null, $company);
+    }
+
+    /**
+     * The contacts of the company that can be picked: live, not merged, with an address the app can mail, by name,
+     * at most `MAX_COMPANY_RECIPIENTS`. Contacts marked "Do not email" are listed and refused at submit.
+     *
+     * @return array<int, string>
+     */
+    private static function companyRecipientOptions(Company $company): array
+    {
+        $options = [];
+
+        $contacts = $company->contacts()
+            ->whereNull('contacts.merged_into_id')
+            ->whereNotNull('contacts.email')
+            ->orderBy('contacts.name')
+            ->orderBy('contacts.id')
+            ->limit(self::MAX_COMPANY_RECIPIENTS)
+            ->get(['contacts.id', 'contacts.name', 'contacts.email']);
+
+        foreach ($contacts as $contact) {
+            if (ContactEmails::isSendableAddress($contact->email)) {
+                $options[$contact->id] = $contact->name.' — '.mb_strtolower(trim($contact->email));
+            }
+        }
+
+        return $options;
     }
 
     /**
