@@ -8,6 +8,7 @@ use App\Models\CompanyType;
 use App\Models\Contact;
 use App\Models\CustomField;
 use App\Models\Deal;
+use App\Models\EmailTemplate;
 use App\Models\Invoice;
 use App\Models\LostReason;
 use App\Models\Organization;
@@ -23,6 +24,7 @@ use App\Policies\CompanyTypePolicy;
 use App\Policies\ContactPolicy;
 use App\Policies\CustomFieldPolicy;
 use App\Policies\DealPolicy;
+use App\Policies\EmailTemplatePolicy;
 use App\Policies\InvoicePolicy;
 use App\Policies\LostReasonPolicy;
 use App\Policies\PipelineStagePolicy;
@@ -50,6 +52,7 @@ function authorizationModels(): array
         'company custom field' => [CompanyCustomField::class, true, CompanyCustomFieldPolicy::class],
         'pipeline stage' => [PipelineStage::class, true, PipelineStagePolicy::class],
         'lost reason' => [LostReason::class, true, LostReasonPolicy::class],
+        'email template' => [EmailTemplate::class, true, EmailTemplatePolicy::class],
         'tag' => [Tag::class, false, TagPolicy::class],
         'segment' => [Segment::class, false, SegmentPolicy::class],
         'deal' => [Deal::class, false, DealPolicy::class],

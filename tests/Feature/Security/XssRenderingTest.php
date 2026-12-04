@@ -27,6 +27,7 @@ use App\Filament\Resources\Deals\Pages\ViewDeal;
 use App\Filament\Resources\Deals\Widgets\DealActivityFeed;
 use App\Filament\Resources\Deals\Widgets\DealDetailsWidget;
 use App\Filament\Resources\Deals\Widgets\DealStageHistoryWidget;
+use App\Filament\Resources\EmailTemplates\Pages\ManageEmailTemplates;
 use App\Filament\Resources\Invoices\Pages\ViewInvoice;
 use App\Filament\Resources\LostReasons\Pages\ManageLostReasons;
 use App\Filament\Resources\PipelineStages\Pages\ManagePipelineStages;
@@ -42,6 +43,7 @@ use App\Models\CompanyType;
 use App\Models\Contact;
 use App\Models\CustomField;
 use App\Models\Deal;
+use App\Models\EmailTemplate;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
 use App\Models\LostReason;
@@ -74,6 +76,7 @@ dataset('xssListPages', [
     'ListCustomFields' => [ListCustomFields::class],
     'ManageCompanyTypes' => [ManageCompanyTypes::class],
     'ManageLostReasons' => [ManageLostReasons::class],
+    'ManageEmailTemplates' => [ManageEmailTemplates::class],
 ]);
 
 beforeEach(function () {
@@ -99,6 +102,7 @@ describe('list pages', function () {
     test('a name typed as markup is shown as text', function (string $page, string $payload) {
         $type = CompanyType::factory()->create(['organization_id' => $this->org->id, 'name' => $payload]);
         LostReason::factory()->create(['organization_id' => $this->org->id, 'name' => $payload]);
+        EmailTemplate::factory()->create(['organization_id' => $this->org->id, 'name' => $payload, 'subject' => $payload]);
         $company = ($this->companyNamed)($payload, ['company_type_id' => $type->id]);
         $contact = ($this->contactNamed)($payload);
         $tag = Tag::factory()->create(['organization_id' => $this->org->id, 'name' => $payload]);
@@ -112,6 +116,7 @@ describe('list pages', function () {
         $html = Livewire::test($page)->assertSuccessful()->html();
 
         $visible = $page === ListCustomFields::class ? mb_substr($payload, 0, 50) : $payload;
+        $visible = $page === ManageEmailTemplates::class ? mb_substr($payload, 0, 60) : $visible;
 
         SecurityPayloads::assertHtmlIsInert($html, $visible);
     })->with('xssListPages')->with(SecurityPayloads::xss());
