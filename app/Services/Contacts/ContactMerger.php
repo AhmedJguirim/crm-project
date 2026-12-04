@@ -11,6 +11,7 @@ use App\Models\CustomField;
 use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\OutboundEmail;
+use App\Models\OutboundEmailCc;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Support\Collection;
@@ -46,6 +47,7 @@ class ContactMerger
         'deals.contact_id' => 'repoint',
         'invoices.contact_id' => 'repoint',
         'outbound_emails.contact_id' => 'repoint',
+        'outbound_email_ccs.contact_id' => 'repoint',
         'tasks.contact_id' => 'repoint',
     ];
 
@@ -202,7 +204,7 @@ class ContactMerger
     }
 
     /**
-     * Moves the loser's activities, deals, tasks (trashed ones too), invoices and sent-mail ledger rows (their recipient address
+     * Moves the loser's activities, deals, tasks (trashed ones too), invoices, sent-mail ledger rows and their Cc rows (the recipient address
      * stays as it was mailed) to the survivor, one model at a time
      * so the observers run and queue the segment resync.
      *
@@ -213,13 +215,14 @@ class ContactMerger
         $organizationId = $survivor->organization_id;
         $moved = [];
 
-        foreach (['activities', 'deals', 'tasks', 'invoices', 'outbound_emails'] as $kind) {
+        foreach (['activities', 'deals', 'tasks', 'invoices', 'outbound_emails', 'outbound_email_ccs'] as $kind) {
             $rows = match ($kind) {
                 'activities' => Activity::forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
                 'deals' => Deal::forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
                 'tasks' => Task::withTrashed()->forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
                 'invoices' => Invoice::forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
                 'outbound_emails' => OutboundEmail::forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
+                'outbound_email_ccs' => OutboundEmailCc::forOrganization($organizationId)->where('contact_id', $loser->id)->get(),
             };
 
             foreach ($rows as $row) {

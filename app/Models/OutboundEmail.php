@@ -9,6 +9,7 @@ use Database\Factories\OutboundEmailFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * The sent-mail ledger (FEAT-186): one row per mail the app sends for an organization, with who sent it, to which
@@ -67,7 +68,16 @@ class OutboundEmail extends Model
      */
     public function statusReasonText(): ?string
     {
-        return match ($this->status_reason) {
+        return self::reasonText($this->status_reason);
+    }
+
+    /**
+     * The sentence for a reason code (a ledger row's `status_reason` or a Cc row's `dropped_reason`), or null when the
+     * reason is not known.
+     */
+    public static function reasonText(?string $reason): ?string
+    {
+        return match ($reason) {
             self::REASON_INVOICE_MISSING => 'The invoice was deleted before the email left.',
             self::REASON_INVOICE_CANCELLED => 'The invoice was cancelled before the email left.',
             self::REASON_ORGANIZATION_DELETED => 'The organization was deleted before the email left.',
@@ -96,6 +106,14 @@ class OutboundEmail extends Model
     public function contact(): BelongsTo
     {
         return $this->belongsTo(Contact::class)->withTrashed();
+    }
+
+    /**
+     * @return HasMany<OutboundEmailCc, $this>
+     */
+    public function ccs(): HasMany
+    {
+        return $this->hasMany(OutboundEmailCc::class);
     }
 
     /**

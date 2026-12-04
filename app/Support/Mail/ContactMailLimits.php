@@ -28,13 +28,14 @@ final class ContactMailLimits
 
     /**
      * Counts one contact mail against the organization and the user, unless the global budget is spent or a cap is
-     * reached. A refused call gives back what it counted.
+     * reached. A refused call gives back what it counted. Every person in To or Cc counts as one email (`$recipients`,
+     * FEAT-195).
      *
      * @return string|null the text to show when the mail is refused, null when it was counted
      */
-    public static function claim(Organization $organization, User $user): ?string
+    public static function claim(Organization $organization, User $user, int $recipients = 1): ?string
     {
-        $window = MailBudget::roomFor(MailPriority::Standard);
+        $window = MailBudget::roomFor(MailPriority::Standard, $recipients);
 
         if ($window !== null) {
             return MailBudget::refusalMessage($window);
@@ -43,39 +44,40 @@ final class ContactMailLimits
         $organizationKey = self::organizationKey($organization);
         $userKey = self::userKey($user);
         $hourKey = self::userHourKey($user);
+        $suffix = $recipients > 1 ? ' Each person in To or Cc counts as one email.' : '';
 
-        if (RateLimiter::increment($organizationKey, self::DAY_SECONDS) > self::ORGANIZATION_PER_DAY) {
-            RateLimiter::decrement($organizationKey, self::DAY_SECONDS);
+        if (RateLimiter::increment($organizationKey, self::DAY_SECONDS, $recipients) > self::ORGANIZATION_PER_DAY) {
+            RateLimiter::decrement($organizationKey, self::DAY_SECONDS, $recipients);
 
-            return 'This organization has sent '.self::ORGANIZATION_PER_DAY.' emails to contacts in the last 24 hours. Try again later.';
+            return 'This organization has sent '.self::ORGANIZATION_PER_DAY.' emails to contacts in the last 24 hours. Try again later.'.$suffix;
         }
 
-        if (RateLimiter::increment($userKey, self::DAY_SECONDS) > self::USER_PER_DAY) {
-            RateLimiter::decrement($userKey, self::DAY_SECONDS);
-            RateLimiter::decrement($organizationKey, self::DAY_SECONDS);
+        if (RateLimiter::increment($userKey, self::DAY_SECONDS, $recipients) > self::USER_PER_DAY) {
+            RateLimiter::decrement($userKey, self::DAY_SECONDS, $recipients);
+            RateLimiter::decrement($organizationKey, self::DAY_SECONDS, $recipients);
 
-            return 'You have sent '.self::USER_PER_DAY.' emails to contacts in the last 24 hours. Try again later.';
+            return 'You have sent '.self::USER_PER_DAY.' emails to contacts in the last 24 hours. Try again later.'.$suffix;
         }
 
-        if (RateLimiter::increment($hourKey, self::HOUR_SECONDS) > self::USER_PER_HOUR) {
-            RateLimiter::decrement($hourKey, self::HOUR_SECONDS);
-            RateLimiter::decrement($userKey, self::DAY_SECONDS);
-            RateLimiter::decrement($organizationKey, self::DAY_SECONDS);
+        if (RateLimiter::increment($hourKey, self::HOUR_SECONDS, $recipients) > self::USER_PER_HOUR) {
+            RateLimiter::decrement($hourKey, self::HOUR_SECONDS, $recipients);
+            RateLimiter::decrement($userKey, self::DAY_SECONDS, $recipients);
+            RateLimiter::decrement($organizationKey, self::DAY_SECONDS, $recipients);
 
-            return 'You have sent '.self::USER_PER_HOUR.' emails to contacts in the last hour. Try again later.';
+            return 'You have sent '.self::USER_PER_HOUR.' emails to contacts in the last hour. Try again later.'.$suffix;
         }
 
         return null;
     }
 
     /**
-     * Gives back one contact mail counted by claim(), when the mail could not be queued after it was counted.
+     * Gives back what claim() counted (the same `$recipients`), when the mail could not be queued after it was counted.
      */
-    public static function release(Organization $organization, User $user): void
+    public static function release(Organization $organization, User $user, int $recipients = 1): void
     {
-        RateLimiter::decrement(self::organizationKey($organization), self::DAY_SECONDS);
-        RateLimiter::decrement(self::userKey($user), self::DAY_SECONDS);
-        RateLimiter::decrement(self::userHourKey($user), self::HOUR_SECONDS);
+        RateLimiter::decrement(self::organizationKey($organization), self::DAY_SECONDS, $recipients);
+        RateLimiter::decrement(self::userKey($user), self::DAY_SECONDS, $recipients);
+        RateLimiter::decrement(self::userHourKey($user), self::HOUR_SECONDS, $recipients);
     }
 
     private static function organizationKey(Organization $organization): string

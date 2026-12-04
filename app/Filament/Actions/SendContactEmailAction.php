@@ -12,20 +12,25 @@ use App\Support\Mail\ContactMailLimits;
 use App\Support\Mail\EmailSuppression;
 use App\Support\NotificationText;
 use App\Support\Security\SecurityLog;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Throwable;
 
 /**
  * The Send email action shared by View contact (FEAT-176), View deal (FEAT-189) and Edit company (FEAT-194): a
- * plain-text mail queued to a contact's own address. The recipient is never taken from the form data.
+ * plain-text mail queued to a contact's own address, with up to `MAX_CC` other contacts of the company copied on the
+ * company page (FEAT-195). The recipients are never taken from the form data.
  */
 final class SendContactEmailAction
 {
     private const int MAX_COMPANY_RECIPIENTS = 200;
+
+    public const int MAX_CC = 5;
 
     /**
      * The action of View contact: hidden for a merged or deleted contact, disabled while the address cannot be mailed.
@@ -93,7 +98,7 @@ final class SendContactEmailAction
             ->disabled(fn (Company $record): bool => self::companyRecipientOptions($record) === [])
             ->tooltip(fn (Company $record): ?string => self::companyRecipientOptions($record) === [] ? 'Link a contact with an email address to this company first.' : null)
             ->modalHeading(fn (Company $record): string => 'Email a contact of '.$record->name)
-            ->modalDescription('Replies go to your email address. The email is logged on the contact and on this company.')
+            ->modalDescription('Replies go to your email address. The email is logged on each contact and on this company.')
             ->modalSubmitActionLabel('Send')
             ->schema([
                 RecordKeyField::select('contact_id')
@@ -106,6 +111,21 @@ final class SendContactEmailAction
                         'required' => 'Pick a contact to email.',
                         'in' => 'This contact can no longer be emailed from this company. Pick another one.',
                     ]),
+                RecordKeyField::multiSelect('cc_contact_ids')
+                    ->label('Cc')
+                    ->options(fn (Company $record): array => self::companyRecipientOptions($record))
+                    ->searchable()
+                    ->maxItems(self::MAX_CC)
+                    ->placeholder('Copy other contacts (optional)')
+                    ->rule(fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+                        if (is_array($value) && is_numeric($get('contact_id')) && in_array((int) $get('contact_id'), array_map('intval', $value), true)) {
+                            $fail('The contact in To cannot also be in Cc.');
+                        }
+                    })
+                    ->validationMessages([
+                        'max' => 'You can copy at most 5 contacts.',
+                        '*.in' => 'A contact in Cc can no longer be emailed from this company. Remove it.',
+                    ]),
                 ...self::fields(),
             ])
             ->fillForm(function (Company $record): array {
@@ -113,6 +133,7 @@ final class SendContactEmailAction
 
                 return [
                     'contact_id' => count($options) === 1 ? array_key_first($options) : null,
+                    'cc_contact_ids' => [],
                     'subject' => '',
                     'message' => "Hello,\n\n\n\nKind regards,\n".auth()->user()->name,
                 ];
@@ -125,16 +146,20 @@ final class SendContactEmailAction
      * nothing written, when it was merged or deleted, has no address, the address is marked "Do not email" or a mail
      * cap is reached. The counters are given back if queuing fails. Authorization is the action's `update` check,
      * re-run by Filament when the action is called. A deal or company, when given, is linked to the logged Email activity.
+     * Copied contacts (FEAT-195) get the same checks as the To contact, each by name, and every person in To or Cc counts
+     * as one email against the caps.
      *
      * @param  array<string, mixed>  $data
+     * @param  list<Contact>  $ccContacts
      */
-    public static function send(Contact $contact, array $data, ?Deal $deal = null, ?Company $company = null): void
+    public static function send(Contact $contact, array $data, ?Deal $deal = null, ?Company $company = null, array $ccContacts = []): void
     {
         /** @var User $user */
         $user = auth()->user();
         $context = ['contact_id' => $contact->getKey()]
             + ($deal === null ? [] : ['deal_id' => $deal->getKey()])
-            + ($company === null ? [] : ['company_id' => $company->getKey()]);
+            + ($company === null ? [] : ['company_id' => $company->getKey()])
+            + ($ccContacts === [] ? [] : ['cc_count' => count($ccContacts)]);
 
         if ($contact->isMerged()) {
             self::refuse('Email not sent', 'This contact was merged. Email the contact it was merged into.');
@@ -169,7 +194,49 @@ final class SendContactEmailAction
             return;
         }
 
-        $refusal = ContactMailLimits::claim($contact->organization, $user);
+        $seen = [mb_strtolower(trim($contact->email)) => true];
+
+        foreach ($ccContacts as $ccContact) {
+            if ($ccContact->isMerged()) {
+                self::refuse('Email not sent', "{$ccContact->name} was merged. Remove them from Cc and copy the contact they were merged into.");
+
+                return;
+            }
+
+            if ($ccContact->trashed()) {
+                self::refuse('Email not sent', "{$ccContact->name} is deleted. Remove them from Cc.");
+
+                return;
+            }
+
+            if (blank($ccContact->email) || ! ContactEmails::isSendableAddress($ccContact->email)) {
+                self::refuse('Email not sent', "{$ccContact->name} has no email address the app can mail. Remove them from Cc.");
+
+                return;
+            }
+
+            $ccSuppressing = EmailSuppression::suppressingContact($ccContact->organization_id, $ccContact->email);
+
+            if ($ccSuppressing !== null) {
+                SecurityLog::refusal('contact_mail.refused', $context + ['reason' => 'suppressed']);
+                self::refuse('Email not sent', EmailSuppression::refusalMessage($ccSuppressing));
+
+                return;
+            }
+
+            $address = mb_strtolower(trim($ccContact->email));
+
+            if (isset($seen[$address])) {
+                self::refuse('Email not sent', "{$ccContact->name} has the same email address as another contact in To or Cc. Remove one of them.");
+
+                return;
+            }
+
+            $seen[$address] = true;
+        }
+
+        $recipients = 1 + count($ccContacts);
+        $refusal = ContactMailLimits::claim($contact->organization, $user, $recipients);
 
         if ($refusal !== null) {
             SecurityLog::refusal('contact_mail.refused', $context + ['reason' => 'limit']);
@@ -179,9 +246,9 @@ final class SendContactEmailAction
         }
 
         try {
-            app(ContactEmails::class)->queue($contact, $user, (string) $data['subject'], (string) $data['message'], $deal, $company);
+            app(ContactEmails::class)->queue($contact, $user, (string) $data['subject'], (string) $data['message'], $deal, $company, $ccContacts);
         } catch (Throwable $exception) {
-            ContactMailLimits::release($contact->organization, $user);
+            ContactMailLimits::release($contact->organization, $user, $recipients);
 
             throw $exception;
         }
@@ -189,7 +256,7 @@ final class SendContactEmailAction
         Notification::make()
             ->success()
             ->title('Email sent')
-            ->body(NotificationText::plain('It is on its way to '.mb_strtolower(trim($contact->email)).'.'))
+            ->body(NotificationText::plain('It is on its way to '.mb_strtolower(trim($contact->email)).self::copiedText(count($ccContacts)).'.'))
             ->send();
     }
 
@@ -231,7 +298,8 @@ final class SendContactEmailAction
     /**
      * Mails one contact of the company, read again on the server (FEAT-194). Refused with a notification, nothing
      * written or counted, when the company is deleted or merged, no contact was picked, or the picked contact is not
-     * (or no longer) one of the company's contacts; then `send()` applies the contact checks.
+     * (or no longer) one of the company's contacts, or the Cc ids (FEAT-195) are not a list of at most `MAX_CC` ids of
+     * other, still linked contacts of the company; then `send()` applies the contact checks to the To and each Cc contact.
      *
      * @param  array<string, mixed>  $data
      */
@@ -259,7 +327,51 @@ final class SendContactEmailAction
             return;
         }
 
-        self::send($contact, $data, null, $company);
+        $ccIds = $data['cc_contact_ids'] ?? [];
+
+        if (! is_array($ccIds) || collect($ccIds)->contains(fn (mixed $id): bool => ! is_numeric($id))) {
+            self::refuse('Email not sent', 'Pick the contacts to copy again.');
+
+            return;
+        }
+
+        $ccIds = array_values(array_unique(array_map('intval', $ccIds)));
+
+        if (count($ccIds) > self::MAX_CC) {
+            self::refuse('Email not sent', 'You can copy at most 5 contacts.');
+
+            return;
+        }
+
+        if (in_array($contact->getKey(), $ccIds, true)) {
+            self::refuse('Email not sent', 'The contact in To cannot also be in Cc.');
+
+            return;
+        }
+
+        $ccContacts = $ccIds === []
+            ? collect()
+            : $company->contacts()->whereKey($ccIds)->orderBy('contacts.name')->orderBy('contacts.id')->get();
+
+        if ($ccContacts->count() !== count($ccIds)) {
+            self::refuse('Email not sent', 'A contact in Cc is no longer linked to this company. Remove it and send again.');
+
+            return;
+        }
+
+        self::send($contact, $data, null, $company, $ccContacts->all());
+    }
+
+    /**
+     * The tail of the success sentence: nothing without Cc, else " and {n} contact(s) in Cc".
+     */
+    private static function copiedText(int $count): string
+    {
+        return match (true) {
+            $count === 0 => '',
+            $count === 1 => ' and 1 contact in Cc',
+            default => " and {$count} contacts in Cc",
+        };
     }
 
     /**

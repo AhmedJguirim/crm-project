@@ -12,6 +12,7 @@ use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Organization;
 use App\Models\OutboundEmail;
+use App\Models\OutboundEmailCc;
 use App\Models\User;
 use App\Support\Mail\EmailSuppression;
 use App\Support\NotificationText;
@@ -37,6 +38,11 @@ use Throwable;
  * the organization, and a delivery that is no longer allowed ends as a cancelled ledger row with a reason, never as a
  * failing job. A row that left `queued` is never sent twice. A delivered mail logs an Email activity on the contact, linked to the deal (FEAT-189) or the company (FEAT-194) it was sent from when that deal or company still exists; a deleted deal or company never cancels the mail. A
  * delivery that ends not sent or failed tells its sender in the bell, without the address.
+ *
+ * Copied (Cc) contacts (FEAT-195) are read from the ledger's Cc rows at delivery, never from the payload. Each is
+ * re-checked there (deleted or merged, address changed, "Do not email"): one that fails is dropped with a reason on its
+ * row, the mail still goes to the To contact and the other Cc, and the sender is told in the bell which copies were
+ * dropped. A delivered mail logs one Email activity per kept recipient.
  */
 final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQueue, ShouldQueueAfterCommit
 {
@@ -47,6 +53,11 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
     private ?Organization $organization = null;
 
     private ?User $sender = null;
+
+    /**
+     * @var list<string>
+     */
+    private array $ccAddresses = [];
 
     public function __construct(
         public int $outboundEmailId,
@@ -68,7 +79,8 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
     /**
      * Re-checked when the queued mail is delivered, in this order: the ledger row is still queued, the organization,
      * the contact (not deleted, not merged, same address) and the sender's membership still stand, the address is not
-     * suppressed, the global budget allows it.
+     * suppressed, the global budget allows it. Each Cc is checked after the To, and a failing Cc is dropped, never
+     * cancelling the mail.
      *
      * @param  Factory|Mailer  $mailer
      */
@@ -106,9 +118,12 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             return $this->cancel($email, OutboundEmail::REASON_SUPPRESSED);
         }
 
+        $keptCcContacts = $this->checkCcs($email);
+
         $this->email = $email;
         $this->organization = $organization;
         $this->sender = $sender;
+        $this->ccAddresses = array_values(array_map(fn (OutboundEmailCc $cc): string => $cc->recipient_email, $keptCcContacts));
 
         $sent = parent::send($mailer);
 
@@ -123,6 +138,12 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
         ]);
 
         $this->logActivity($contact, $sender);
+
+        foreach ($keptCcContacts as $cc) {
+            $this->logActivity($cc->contact, $sender);
+        }
+
+        $this->notifyDroppedCcs($email);
 
         return $sent;
     }
@@ -155,6 +176,7 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
         return new Envelope(
             from: new Address(config('mail.from.address'), $this->organization->name),
             to: [$this->email->recipient_email],
+            cc: $this->ccAddresses,
             replyTo: [new Address($this->sender->email, $this->sender->name)],
             subject: $this->subjectLine,
         );
@@ -210,6 +232,81 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             'subject' => $this->subjectLine,
             'notes' => trim($this->messageText),
         ]));
+    }
+
+    /**
+     * Re-checks each Cc row that is not dropped yet and writes the reason on the ones that fail (a row dropped by an
+     * earlier attempt stays dropped and is reported with the attempt that sends).
+     *
+     * @return list<OutboundEmailCc> the kept Cc rows, with their contact loaded
+     */
+    private function checkCcs(OutboundEmail $email): array
+    {
+        $kept = [];
+
+        foreach ($email->ccs()->whereNull('dropped_reason')->orderBy('id')->get() as $cc) {
+            $ccContact = $cc->contact_id === null ? null : Contact::query()->find($cc->contact_id);
+
+            $reason = match (true) {
+                $ccContact === null || $ccContact->isMerged() => OutboundEmail::REASON_CONTACT_UNAVAILABLE,
+                mb_strtolower(trim((string) $ccContact->email)) !== $cc->recipient_email => OutboundEmail::REASON_RECIPIENT_CHANGED,
+                EmailSuppression::suppressingContact($this->organizationId, $cc->recipient_email) !== null => OutboundEmail::REASON_SUPPRESSED,
+                default => null,
+            };
+
+            if ($reason === null) {
+                $cc->setRelation('contact', $ccContact);
+                $kept[] = $cc;
+
+                continue;
+            }
+
+            $cc->update(['dropped_reason' => $reason]);
+        }
+
+        return $kept;
+    }
+
+    /**
+     * Tells the sender in the bell, once the mail has left, which copies were dropped: every dropped Cc row of the
+     * ledger row, also those dropped by an earlier failed attempt (same guards as `notifySender()`). A deleted Cc
+     * contact is still named; "A contact" only when the contact is gone.
+     */
+    private function notifyDroppedCcs(OutboundEmail $email): void
+    {
+        rescue(fn () => app(TenantContext::class)->run($this->organizationId, function () use ($email): void {
+            $dropped = $email->ccs()->whereNotNull('dropped_reason')->with('contact')->orderBy('id')->get();
+
+            if ($dropped->isEmpty()) {
+                return;
+            }
+
+            $organization = Organization::query()->find($this->organizationId);
+            $sender = $email->sender_id === null ? null : User::query()->find($email->sender_id);
+
+            if ($organization === null || $sender === null || ! $organization->hasMember($sender)) {
+                return;
+            }
+
+            $contact = $email->contact;
+
+            $notification = Notification::make()
+                ->warning()
+                ->title(NotificationText::plain($contact === null ? 'An email to a contact was sent without some copies' : "Your email to {$contact->name} was sent without some copies"))
+                ->body(NotificationText::plain($dropped->map(
+                    fn (OutboundEmailCc $cc): string => ($cc->contact?->name ?? 'A contact').': '.(OutboundEmail::reasonText($cc->dropped_reason) ?? 'The email was not copied to them.'),
+                )->implode(' ')));
+
+            if ($contact !== null) {
+                $notification->actions([
+                    Action::make('viewContact')
+                        ->label('View contact')
+                        ->url(ContactResource::getUrl('view', ['record' => $contact], tenant: $organization)),
+                ]);
+            }
+
+            $notification->sendToDatabase($sender);
+        }));
     }
 
     private function cancel(OutboundEmail $email, string $reason): null

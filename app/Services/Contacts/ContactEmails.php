@@ -9,8 +9,10 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\OutboundEmail;
+use App\Models\OutboundEmailCc;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use InvalidArgumentException;
@@ -27,11 +29,15 @@ final class ContactEmails
 
     public const int MAX_MESSAGE_LENGTH = 10000;
 
+    public const int MAX_CC = 5;
+
     /**
-     * @throws InvalidArgumentException when the contact's address is not one bare address, the subject or message is not valid, or the deal is not in the contact's organization or not the contact's deal, or the company is not in the contact's organization or not linked to the contact
+     * @param  list<Contact>  $ccContacts  the contacts to copy (Cc): their own addresses are read here, never supplied
+     *
+     * @throws InvalidArgumentException when the contact's address is not one bare address, the subject or message is not valid, or the deal is not in the contact's organization or not the contact's deal, or the company is not in the contact's organization or not linked to the contact, or a Cc contact is not valid (more than `MAX_CC`, another organization, the To contact, merged, deleted, an address the app cannot mail, a repeated address, or not linked to the company)
      * @throws AuthorizationException when the sender is not a member of the contact's organization
      */
-    public function queue(Contact $contact, User $sender, string $subject, string $message, ?Deal $deal = null, ?Company $company = null): OutboundEmail
+    public function queue(Contact $contact, User $sender, string $subject, string $message, ?Deal $deal = null, ?Company $company = null, array $ccContacts = []): OutboundEmail
     {
         $recipient = mb_strtolower(trim((string) $contact->email));
         $subject = trim($subject);
@@ -47,17 +53,32 @@ final class ContactEmails
             throw new InvalidArgumentException('Invalid company.');
         }
 
+        $ccAddresses = $this->validateCc($contact, $recipient, $company, $ccContacts);
+
         throw_unless($contact->organization?->hasMember($sender) === true, AuthorizationException::class);
 
-        $email = OutboundEmail::create([
-            'organization_id' => $contact->organization_id,
-            'sender_id' => $sender->id,
-            'contact_id' => $contact->id,
-            'invoice_id' => null,
-            'kind' => OutboundEmailKind::Contact,
-            'recipient_email' => $recipient,
-            'status' => OutboundEmailStatus::Queued,
-        ]);
+        $email = DB::transaction(function () use ($contact, $sender, $recipient, $ccContacts, $ccAddresses): OutboundEmail {
+            $email = OutboundEmail::create([
+                'organization_id' => $contact->organization_id,
+                'sender_id' => $sender->id,
+                'contact_id' => $contact->id,
+                'invoice_id' => null,
+                'kind' => OutboundEmailKind::Contact,
+                'recipient_email' => $recipient,
+                'status' => OutboundEmailStatus::Queued,
+            ]);
+
+            foreach ($ccContacts as $index => $ccContact) {
+                OutboundEmailCc::create([
+                    'organization_id' => $contact->organization_id,
+                    'outbound_email_id' => $email->id,
+                    'contact_id' => $ccContact->id,
+                    'recipient_email' => $ccAddresses[$index],
+                ]);
+            }
+
+            return $email;
+        });
 
         Mail::queue(new ContactMail($email->id, $contact->organization_id, $subject, $message, $deal?->getKey(), $company?->getKey()));
 
@@ -76,6 +97,43 @@ final class ContactEmails
         return $address !== ''
             && preg_match('/[\s,;<>]/', $address) === 0
             && Validator::make(['recipient' => $address], ['recipient' => ['required', 'string', 'max:254', 'email:rfc']])->passes();
+    }
+
+    /**
+     * @param  list<Contact>  $ccContacts
+     * @return list<string> the trimmed, lower-cased address of each Cc contact, in order
+     *
+     * @throws InvalidArgumentException
+     */
+    private function validateCc(Contact $contact, string $recipient, ?Company $company, array $ccContacts): array
+    {
+        if (count($ccContacts) > self::MAX_CC) {
+            throw new InvalidArgumentException('Invalid cc.');
+        }
+
+        $addresses = [];
+        $seen = [$recipient => true];
+
+        foreach ($ccContacts as $ccContact) {
+            $address = mb_strtolower(trim((string) $ccContact->email));
+
+            if (
+                $ccContact->organization_id !== $contact->organization_id
+                || $ccContact->id === $contact->id
+                || $ccContact->isMerged()
+                || $ccContact->trashed()
+                || ! self::isSendableAddress($address)
+                || isset($seen[$address])
+                || ($company !== null && ! $company->contacts()->withoutGlobalScope('organization')->whereKey($ccContact->id)->exists())
+            ) {
+                throw new InvalidArgumentException('Invalid cc.');
+            }
+
+            $seen[$address] = true;
+            $addresses[] = $address;
+        }
+
+        return $addresses;
     }
 
     private function validate(string $recipient, string $subject, string $message): void

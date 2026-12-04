@@ -20,6 +20,7 @@ use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\OutboundEmail;
+use App\Models\OutboundEmailCc;
 use App\Models\Segment;
 use App\Models\Tag;
 use App\Models\Task;
@@ -169,6 +170,23 @@ describe('linked rows', function () {
             ->and($foreignRow->fresh()->contact_id)->toBe($foreignContact->id)
             ->and(Contact::withTrashed()->find($this->loser->id)->merge_snapshot['moved']['outbound_emails'])
             ->toBe(collect([$sent->id, $queued->id])->sort()->values()->all());
+    });
+
+    it('repoints the Cc rows of the sent-mail ledger to the survivor and keeps the address that was copied', function () {
+        $mail = OutboundEmail::factory()->sent()->create(['organization_id' => $this->org->id, 'contact_id' => null, 'recipient_email' => 'someone@acme.test']);
+        $cc = OutboundEmailCc::factory()->create(['organization_id' => $this->org->id, 'outbound_email_id' => $mail->id, 'contact_id' => $this->loser->id, 'recipient_email' => 'ada.l@acme.test']);
+        $bystander = Contact::factory()->create(['organization_id' => $this->org->id]);
+        $bystanderCc = OutboundEmailCc::factory()->create(['organization_id' => $this->org->id, 'outbound_email_id' => $mail->id, 'contact_id' => $bystander->id]);
+        $otherOrg = Organization::factory()->create();
+        $foreignCc = OutboundEmailCc::factory()->create(['organization_id' => $otherOrg->id, 'contact_id' => null]);
+
+        ($this->merge)();
+
+        expect($cc->fresh()->contact_id)->toBe($this->survivor->id)
+            ->and($cc->fresh()->recipient_email)->toBe('ada.l@acme.test')
+            ->and($bystanderCc->fresh()->contact_id)->toBe($bystander->id)
+            ->and($foreignCc->fresh()->contact_id)->toBeNull()
+            ->and(Contact::withTrashed()->find($this->loser->id)->merge_snapshot['moved']['outbound_email_ccs'])->toBe([$cc->id]);
     });
 
     it('makes tags and companies a union without duplicates', function () {
@@ -352,6 +370,7 @@ describe('the loser', function () {
                     'tasks' => collect([$task->id, $trashedTask->id])->sort()->values()->all(),
                     'invoices' => [$invoice->id],
                     'outbound_emails' => [],
+                    'outbound_email_ccs' => [],
                 ],
                 'added_to_survivor' => ['tags' => [$tag->id], 'companies' => [$company->id]],
             ]);

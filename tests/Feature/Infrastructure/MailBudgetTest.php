@@ -3,10 +3,16 @@
 use App\Enums\AccountSecurityEvent;
 use App\Enums\MailPriority;
 use App\Enums\OrganizationRole;
+use App\Enums\OutboundEmailKind;
+use App\Enums\OutboundEmailStatus;
 use App\Enums\TaskStatus;
+use App\Mail\ContactMail;
 use App\Mail\OrganizationInvitationMail;
+use App\Models\Contact;
 use App\Models\Organization;
 use App\Models\OrganizationInvite;
+use App\Models\OutboundEmail;
+use App\Models\OutboundEmailCc;
 use App\Models\Task;
 use App\Models\User;
 use App\Notifications\AccountSecurityNotification;
@@ -355,4 +361,64 @@ test('the budget config defaults to no budget', function () {
     $config = require config_path('mail.php');
 
     expect($config['budget'])->toBe(['daily' => 0, 'hourly' => 0]);
+});
+
+test('a claim and a peek count every recipient', function () {
+    config(['mail.budget.daily' => 5]);
+
+    expect(MailBudget::claim(MailPriority::Standard, 3))->toBeNull()
+        ->and(RateLimiter::attempts($this->dailyKey))->toBe(3)
+        ->and(MailBudget::roomFor(MailPriority::Standard, 2))->toBeNull()
+        ->and(MailBudget::roomFor(MailPriority::Standard, 3))->toBe('daily')
+        ->and(MailBudget::claim(MailPriority::Standard, 3))->toBe('daily')
+        ->and(RateLimiter::attempts($this->dailyKey))->toBe(3)
+        ->and(MailBudget::claim(MailPriority::Standard, 2))->toBeNull()
+        ->and(RateLimiter::attempts($this->dailyKey))->toBe(5);
+});
+
+test('a contact mail to To and two Cc counts three and is skipped as a whole when the budget has room for fewer', function () {
+    config(['mail.budget.hourly' => 10, 'mail.budget.daily' => 0, 'mail.from.address' => 'no-reply@iterpipe.test']);
+    $hourKey = 'mail-budget:hourly:2026-12-02T10';
+    RateLimiter::increment($hourKey, 7200, 8);
+
+    $contact = Contact::factory()->create(['organization_id' => $this->org->id, 'email' => 'zoe@client.test']);
+    $paul = Contact::factory()->create(['organization_id' => $this->org->id, 'email' => 'paul@client.test']);
+    $lea = Contact::factory()->create(['organization_id' => $this->org->id, 'email' => 'lea@client.test']);
+    $row = OutboundEmail::factory()->create([
+        'organization_id' => $this->org->id, 'sender_id' => $this->alice->id, 'contact_id' => $contact->id,
+        'invoice_id' => null, 'kind' => OutboundEmailKind::Contact, 'recipient_email' => 'zoe@client.test',
+    ]);
+    OutboundEmailCc::factory()->create(['organization_id' => $this->org->id, 'outbound_email_id' => $row->id, 'contact_id' => $paul->id, 'recipient_email' => 'paul@client.test']);
+    OutboundEmailCc::factory()->create(['organization_id' => $this->org->id, 'outbound_email_id' => $row->id, 'contact_id' => $lea->id, 'recipient_email' => 'lea@client.test']);
+
+    Mail::queue(new ContactMail($row->id, $this->org->id, 'Hi', 'Body'));
+
+    expect(budgetSentCount())->toBe(0)
+        ->and($row->fresh()->status)->toBe(OutboundEmailStatus::Cancelled)
+        ->and($row->fresh()->status_reason)->toBe(OutboundEmail::REASON_BUDGET)
+        ->and(RateLimiter::attempts($hourKey))->toBe(8)
+        ->and(budgetSkippedRecords())->toHaveCount(1);
+
+    RateLimiter::clear($hourKey);
+    RateLimiter::increment($hourKey, 7200, 7);
+    $second = OutboundEmail::factory()->create([
+        'organization_id' => $this->org->id, 'sender_id' => $this->alice->id, 'contact_id' => $contact->id,
+        'invoice_id' => null, 'kind' => OutboundEmailKind::Contact, 'recipient_email' => 'zoe@client.test',
+    ]);
+    OutboundEmailCc::factory()->create(['organization_id' => $this->org->id, 'outbound_email_id' => $second->id, 'contact_id' => $paul->id, 'recipient_email' => 'paul@client.test']);
+    OutboundEmailCc::factory()->create(['organization_id' => $this->org->id, 'outbound_email_id' => $second->id, 'contact_id' => $lea->id, 'recipient_email' => 'lea@client.test']);
+
+    Mail::queue(new ContactMail($second->id, $this->org->id, 'Hi', 'Body'));
+
+    expect(budgetSentCount())->toBe(1)
+        ->and($second->fresh()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and(RateLimiter::attempts($hourKey))->toBe(10);
+});
+
+test('a mail to one person still counts one', function () {
+    config(['mail.budget.daily' => 5]);
+
+    budgetSendInvitation();
+
+    expect(RateLimiter::attempts($this->dailyKey))->toBe(1);
 });

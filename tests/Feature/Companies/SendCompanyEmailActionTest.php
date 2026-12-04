@@ -96,7 +96,7 @@ it('lets a member send an email from the company page and logs it on the contact
     $action = $page->instance()->getMountedAction();
 
     expect($action->getModalHeading())->toBe('Email a contact of Initech')
-        ->and($action->getModalDescription())->toBe('Replies go to your email address. The email is logged on the contact and on this company.');
+        ->and($action->getModalDescription())->toBe('Replies go to your email address. The email is logged on each contact and on this company.');
 
     $page->setActionData(['contact_id' => $this->zoe->id, 'subject' => 'Proposal', 'message' => "Hi Zoé,\n\nHere is the plan.\n\nMia"])
         ->callMountedAction()

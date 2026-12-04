@@ -140,3 +140,58 @@ test('a spent global budget refuses before counting anything', function () {
         ->toBe('The app has reached its email limit for today. Try again after midnight UTC.')
         ->and(contactLimitsCounts($this->acme, $this->olga))->toBe([0, 0, 0]);
 });
+
+test('a claim for several recipients counts each person on every counter', function () {
+    expect(ContactMailLimits::claim($this->acme, $this->olga, 3))->toBeNull()
+        ->and(contactLimitsCounts($this->acme, $this->olga))->toBe([3, 3, 3]);
+});
+
+test('a hourly refusal for several recipients gives back every count and names the rule', function () {
+    RateLimiter::increment('contact-mails:organization:'.$this->acme->id, ContactMailLimits::DAY_SECONDS, 10);
+    RateLimiter::increment('contact-mails:user:'.$this->olga->id, ContactMailLimits::DAY_SECONDS, 10);
+    RateLimiter::increment('contact-mails:user-hour:'.$this->olga->id, ContactMailLimits::HOUR_SECONDS, 18);
+
+    expect(ContactMailLimits::claim($this->acme, $this->olga, 3))
+        ->toBe('You have sent 20 emails to contacts in the last hour. Try again later. Each person in To or Cc counts as one email.')
+        ->and(contactLimitsCounts($this->acme, $this->olga))->toBe([10, 10, 18])
+        ->and(ContactMailLimits::claim($this->acme, $this->olga, 2))->toBeNull()
+        ->and(contactLimitsCounts($this->acme, $this->olga))->toBe([12, 12, 20]);
+});
+
+test('the organization and daily refusals for several recipients give back what they counted and carry the suffix', function () {
+    RateLimiter::increment('contact-mails:organization:'.$this->acme->id, ContactMailLimits::DAY_SECONDS, 99);
+
+    expect(ContactMailLimits::claim($this->acme, $this->ada, 2))
+        ->toBe('This organization has sent 100 emails to contacts in the last 24 hours. Try again later. Each person in To or Cc counts as one email.')
+        ->and(contactLimitsCounts($this->acme, $this->ada))->toBe([99, 0, 0]);
+
+    RateLimiter::increment('contact-mails:user:'.$this->ada->id, ContactMailLimits::DAY_SECONDS, 49);
+
+    expect(ContactMailLimits::claim($this->globex, $this->ada, 2))
+        ->toBe('You have sent 50 emails to contacts in the last 24 hours. Try again later. Each person in To or Cc counts as one email.')
+        ->and(contactLimitsCounts($this->globex, $this->ada))->toBe([0, 49, 0]);
+});
+
+test('a single recipient refusal has no suffix', function () {
+    RateLimiter::increment('contact-mails:user-hour:'.$this->olga->id, ContactMailLimits::HOUR_SECONDS, 20);
+
+    expect(ContactMailLimits::claim($this->acme, $this->olga))
+        ->toBe('You have sent 20 emails to contacts in the last hour. Try again later.');
+});
+
+test('release gives back the same number of recipients', function () {
+    ContactMailLimits::claim($this->acme, $this->olga, 4);
+    ContactMailLimits::release($this->acme, $this->olga, 4);
+
+    expect(contactLimitsCounts($this->acme, $this->olga))->toBe([0, 0, 0]);
+});
+
+test('the global budget is peeked for every recipient before anything is counted', function () {
+    config(['mail.budget.daily' => 3]);
+    RateLimiter::increment('mail-budget:daily:2026-02-21', 172800, 2);
+
+    expect(ContactMailLimits::claim($this->acme, $this->olga, 2))
+        ->toBe('The app has reached its email limit for today. Try again after midnight UTC.')
+        ->and(contactLimitsCounts($this->acme, $this->olga))->toBe([0, 0, 0])
+        ->and(ContactMailLimits::claim($this->acme, $this->olga, 1))->toBeNull();
+});

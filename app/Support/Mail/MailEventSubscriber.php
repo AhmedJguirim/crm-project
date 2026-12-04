@@ -36,7 +36,7 @@ class MailEventSubscriber
     }
 
     /**
-     * Counts the mail against the global send budget and cancels the send (returning false) when its priority is over
+     * Counts the mail (once per person in To, Cc and Bcc) against the global send budget and cancels the send (returning false) when its priority is over
      * budget; the mail is skipped, never retried, and leaves one `mail.skipped` line without address. It must return
      * null, never true, when the mail may go: the dispatcher stops at the first non-null answer. A cache failure lets
      * the mail go.
@@ -47,7 +47,8 @@ class MailEventSubscriber
             $class = $event->data['__laravel_mailable'] ?? $event->data['__laravel_notification'] ?? 'unknown';
             $class = is_string($class) ? $class : 'unknown';
             $priority = MailBudget::priorityOf($class);
-            $window = MailBudget::claim($priority);
+            $recipients = max(1, count($event->message->getTo()) + count($event->message->getCc()) + count($event->message->getBcc()));
+            $window = MailBudget::claim($priority, $recipients);
         } catch (Throwable $exception) {
             report($exception);
 

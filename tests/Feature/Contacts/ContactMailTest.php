@@ -13,13 +13,19 @@ use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Organization;
 use App\Models\OutboundEmail;
+use App\Models\OutboundEmailCc;
 use App\Models\User;
 use App\Services\Contacts\ContactEmails;
 use App\Support\Mail\MailBudget;
+use App\Support\Tenancy\TenantContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 
 /**
@@ -423,4 +429,297 @@ it('never links the activity to a company of another organization', function () 
 
     expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
         ->and(Activity::forOrganization($this->acme->id)->sole()->company_id)->toBeNull();
+});
+
+function contactMailCcSetUp(object $t): void
+{
+    $t->company = Company::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Initech']);
+    $t->paul = Contact::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Paul Durand', 'email' => 'paul@client.test']);
+    $t->lea = Contact::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Lea Roux', 'email' => 'lea@client.test']);
+    $t->company->contacts()->attach([$t->zoe->id, $t->paul->id, $t->lea->id]);
+}
+
+function contactMailCcs(object $t, OutboundEmail $row): Builder
+{
+    return OutboundEmailCc::forOrganization($t->acme->id)->where('outbound_email_id', $row->id);
+}
+
+function contactMailCcRow(object $t): OutboundEmail
+{
+    $row = contactMailQueuedRow($t);
+
+    foreach ([$t->paul, $t->lea] as $cc) {
+        OutboundEmailCc::factory()->create([
+            'organization_id' => $t->acme->id,
+            'outbound_email_id' => $row->id,
+            'contact_id' => $cc->id,
+            'recipient_email' => $cc->email,
+        ]);
+    }
+
+    return $row;
+}
+
+it('queues with Cc contacts, writes the Cc rows in the ledger, copies the addresses and logs one activity per recipient', function () {
+    contactMailCcSetUp($this);
+    $this->paul->update(['email' => ' Paul@Client.test ']);
+
+    $row = app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Proposal', 'Hi all', null, $this->company, [$this->paul, $this->lea]);
+
+    $sent = contactMailSent();
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and(contactMailCcs($this, $row)->orderBy('id')->pluck('recipient_email')->all())->toBe(['paul@client.test', 'lea@client.test'])
+        ->and(contactMailCcs($this, $row)->pluck('dropped_reason')->filter()->all())->toBe([])
+        ->and(contactMailCcs($this, $row)->orderBy('id')->pluck('contact_id')->all())->toBe([$this->paul->id, $this->lea->id])
+        ->and($sent)->toHaveCount(1)
+        ->and(collect($sent[0]->getTo())->map->getAddress()->all())->toBe(['zoe@client.test'])
+        ->and(collect($sent[0]->getCc())->map->getAddress()->all())->toBe(['paul@client.test', 'lea@client.test'])
+        ->and($sent[0]->getBcc())->toBe([])
+        ->and(Activity::forOrganization($this->acme->id)->orderBy('id')->pluck('contact_id')->all())->toBe([$this->zoe->id, $this->paul->id, $this->lea->id])
+        ->and(Activity::forOrganization($this->acme->id)->pluck('subject')->unique()->all())->toBe(['Proposal'])
+        ->and(Activity::forOrganization($this->acme->id)->pluck('company_id')->unique()->all())->toBe([$this->company->id])
+        ->and(Activity::forOrganization($this->acme->id)->pluck('user_id')->unique()->all())->toBe([$this->mia->id])
+        ->and($this->mia->notifications()->count())->toBe(0);
+});
+
+it('keeps the payload free of any Cc address', function () {
+    contactMailCcSetUp($this);
+    $mail = new ContactMail(7, $this->acme->id, 'Hi', 'Body', null, $this->company->id);
+
+    expect(serialize($mail))->not->toContain('paul@client.test')
+        ->and((new ReflectionClass($mail))->getConstructor()->getNumberOfParameters())->toBe(6);
+});
+
+it('refuses a bad Cc before writing anything', function (Closure $ccs) {
+    contactMailCcSetUp($this);
+    Mail::fake();
+
+    expect(fn () => app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body', null, $this->company, $ccs($this)))
+        ->toThrow(InvalidArgumentException::class, 'Invalid cc.');
+
+    expect(OutboundEmail::withoutGlobalScopes()->count())->toBe(0)
+        ->and(OutboundEmailCc::withoutGlobalScopes()->count())->toBe(0);
+    Mail::assertNothingQueued();
+})->with([
+    'a contact not linked to the company' => [fn ($t) => [Contact::factory()->create(['organization_id' => $t->acme->id, 'email' => 'omar@client.test'])]],
+    'a contact of another organization' => [function ($t) {
+        $foreign = Contact::factory()->create(['organization_id' => $t->globex->id, 'email' => 'gus@globex.test']);
+        DB::table('company_contact')->insert(['company_id' => $t->company->id, 'contact_id' => $foreign->id]);
+
+        return [$foreign];
+    }],
+    'the To contact itself' => [fn ($t) => [$t->zoe]],
+    'six contacts' => [function ($t) {
+        $more = Contact::factory()->count(4)->create(['organization_id' => $t->acme->id]);
+        $t->company->contacts()->attach($more->pluck('id'));
+
+        return [$t->paul, $t->lea, ...$more->all()];
+    }],
+    'a deleted contact' => [function ($t) {
+        $t->paul->delete();
+
+        return [$t->paul];
+    }],
+    'a merged contact' => [function ($t) {
+        $t->paul->forceFill(['merged_into_id' => $t->lea->id, 'merged_at' => now()])->save();
+
+        return [$t->paul];
+    }],
+    'an address the app cannot mail' => [function ($t) {
+        DB::table('contacts')->where('id', $t->paul->id)->update(['email' => 'a b@x.test']);
+
+        return [$t->paul->fresh()];
+    }],
+    'the same contact twice' => [fn ($t) => [$t->paul, $t->paul]],
+]);
+
+it('accepts exactly five Cc contacts', function () {
+    contactMailCcSetUp($this);
+    $more = Contact::factory()->count(3)->create(['organization_id' => $this->acme->id]);
+    $this->company->contacts()->attach($more->pluck('id'));
+
+    $row = app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body', null, $this->company, [$this->paul, $this->lea, ...$more->all()]);
+
+    expect(contactMailCcs($this, $row)->count())->toBe(5)
+        ->and(contactMailSent())->toHaveCount(1);
+});
+
+it('drops a Cc that can no longer be mailed at delivery, sends to the others and tells the sender', function (string $reason, string $text, Closure $change, string $name = 'Paul Durand') {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+    $change($this);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body', null, $this->company->id));
+
+    $sent = contactMailSent();
+    $notifications = $this->mia->notifications()->get();
+    $paulCc = contactMailCcs($this, $row)->where('contact_id', $this->paul->id)->sole();
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and($sent)->toHaveCount(1)
+        ->and(collect($sent[0]->getTo())->map->getAddress()->all())->toBe(['zoe@client.test'])
+        ->and(collect($sent[0]->getCc())->map->getAddress()->all())->toBe(['lea@client.test'])
+        ->and($paulCc->dropped_reason)->toBe($reason)
+        ->and(contactMailCcs($this, $row)->where('contact_id', $this->lea->id)->sole()->dropped_reason)->toBeNull()
+        ->and(Activity::forOrganization($this->acme->id)->orderBy('id')->pluck('contact_id')->all())->toBe([$this->zoe->id, $this->lea->id])
+        ->and($notifications)->toHaveCount(1)
+        ->and($notifications->first()->data['status'])->toBe('warning')
+        ->and($notifications->first()->data['title'])->toBe('Your email to Zoé Martin was sent without some copies')
+        ->and($notifications->first()->data['body'])->toBe("{$name}: {$text}")
+        ->and($notifications->first()->data['actions'][0]['label'])->toBe('View contact')
+        ->and($notifications->first()->data['actions'][0]['url'])->toBe(ContactResource::getUrl('view', ['record' => $this->zoe], tenant: $this->acme))
+        ->and(json_encode($notifications->first()->data))->not->toContain('paul@')->not->toContain('lea@client.test');
+})->with([
+    'the address changed' => [OutboundEmail::REASON_RECIPIENT_CHANGED, "The contact's email address changed before the email left. Check it and send again.", fn ($t) => $t->paul->update(['email' => 'paul@new.test'])],
+    'marked do not email' => [OutboundEmail::REASON_SUPPRESSED, 'The address is marked "Do not email" on a contact.', fn ($t) => $t->paul->update(['do_not_email' => true])],
+    'merged' => [OutboundEmail::REASON_CONTACT_UNAVAILABLE, 'The contact was deleted or merged before the email left.', fn ($t) => $t->paul->forceFill(['merged_into_id' => $t->lea->id, 'merged_at' => now()])->save()],
+    'deleted' => [OutboundEmail::REASON_CONTACT_UNAVAILABLE, 'The contact was deleted or merged before the email left.', fn ($t) => $t->paul->delete()],
+]);
+
+it('drops a Cc whose contact row no longer exists and names them as a contact', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+    contactMailCcs($this, $row)->where('contact_id', $this->paul->id)->update(['contact_id' => null]);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body'));
+
+    expect(contactMailCcs($this, $row)->where('recipient_email', 'paul@client.test')->sole()->dropped_reason)->toBe(OutboundEmail::REASON_CONTACT_UNAVAILABLE)
+        ->and($this->mia->notifications()->first()->data['body'])->toBe('A contact: The contact was deleted or merged before the email left.');
+});
+
+it('lists every dropped Cc in one notification', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+    $this->paul->update(['email' => 'paul@new.test']);
+    $this->lea->update(['do_not_email' => true]);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body'));
+
+    $sent = contactMailSent();
+
+    expect($sent)->toHaveCount(1)
+        ->and($sent[0]->getCc())->toBe([])
+        ->and($this->mia->notifications()->count())->toBe(1)
+        ->and($this->mia->notifications()->first()->data['body'])->toBe("Paul Durand: The contact's email address changed before the email left. Check it and send again. Lea Roux: The address is marked \"Do not email\" on a contact.")
+        ->and(Activity::forOrganization($this->acme->id)->pluck('contact_id')->all())->toBe([$this->zoe->id]);
+});
+
+it('does not tell a sender who left the organization about a dropped Cc', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+    $this->paul->update(['email' => 'paul@new.test']);
+    $this->acme->members()->detach($this->mia->id);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body'));
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Cancelled)
+        ->and(contactMailCcs($this, $row)->whereNotNull('dropped_reason')->count())->toBe(0)
+        ->and($this->mia->notifications()->count())->toBe(0);
+});
+
+it('keeps the whole mail cancelled when the To contact fails, leaving the Cc rows and writing no activity', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+    $this->zoe->update(['email' => 'zoe@new.test']);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body'));
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Cancelled)
+        ->and($row->fresh()->status_reason)->toBe(OutboundEmail::REASON_RECIPIENT_CHANGED)
+        ->and(contactMailSent())->toBe([])
+        ->and(contactMailCcs($this, $row)->whereNotNull('dropped_reason')->count())->toBe(0)
+        ->and(Activity::withoutGlobalScopes()->count())->toBe(0);
+});
+
+it('does not re-send or re-drop on a second delivery of the same row', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+    $this->paul->update(['email' => 'paul@new.test']);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body'));
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body'));
+
+    expect(contactMailSent())->toHaveCount(1)
+        ->and($this->mia->notifications()->count())->toBe(1)
+        ->and(Activity::forOrganization($this->acme->id)->count())->toBe(2);
+});
+
+it('skips a Cc row already dropped, never mails it and still tells the sender about it', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+    contactMailCcs($this, $row)->where('contact_id', $this->paul->id)->update(['dropped_reason' => OutboundEmail::REASON_SUPPRESSED]);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body'));
+
+    expect(collect(contactMailSent()[0]->getCc())->map->getAddress()->all())->toBe(['lea@client.test'])
+        ->and($this->mia->notifications()->count())->toBe(1)
+        ->and($this->mia->notifications()->first()->data['body'])->toBe('Paul Durand: The address is marked "Do not email" on a contact.');
+});
+
+it('never mails a Cc row of another organization written under this ledger row', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailQueuedRow($this);
+    OutboundEmailCc::factory()->create(['organization_id' => $this->globex->id, 'outbound_email_id' => $row->id, 'contact_id' => null, 'recipient_email' => 'foreign@globex.test']);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body'));
+
+    expect(contactMailSent())->toHaveCount(1)
+        ->and(contactMailSent()[0]->getCc())->toBe([]);
+});
+
+it('refuses two Cc rows with the same address on one mail', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+
+    expect(fn () => DB::transaction(fn () => OutboundEmailCc::factory()->create(['organization_id' => $this->acme->id, 'outbound_email_id' => $row->id, 'contact_id' => null, 'recipient_email' => 'paul@client.test'])))
+        ->toThrow(UniqueConstraintViolationException::class);
+});
+
+it('deletes the Cc rows with their ledger row and keeps them when the contact is hard deleted', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+
+    DB::table('contacts')->where('id', $this->paul->id)->delete();
+
+    $cc = OutboundEmailCc::withoutGlobalScopes()->where('recipient_email', 'paul@client.test')->sole();
+
+    expect($cc->contact_id)->toBeNull();
+
+    $row->delete();
+
+    expect(OutboundEmailCc::withoutGlobalScopes()->count())->toBe(0);
+});
+
+it('tells the sender once about a Cc dropped by an attempt that failed, when a later attempt sends', function () {
+    contactMailCcSetUp($this);
+    $row = contactMailCcRow($this);
+    $this->paul->update(['do_not_email' => true]);
+    $attempts = 0;
+    Event::listen(MessageSending::class, function () use (&$attempts): void {
+        if (++$attempts === 1) {
+            throw new RuntimeException('smtp down');
+        }
+    });
+
+    $first = new ContactMail($row->id, $this->acme->id, 'Hi', 'Body');
+    $second = new ContactMail($row->id, $this->acme->id, 'Hi', 'Body');
+
+    app(TenantContext::class)->run($this->acme->id, function () use ($first, $row) {
+        expect(fn () => $first->send(Mail::mailer()))->toThrow(RuntimeException::class);
+        expect($row->fresh()->status)->toBe(OutboundEmailStatus::Queued)
+            ->and(OutboundEmailCc::where('contact_id', $this->paul->id)->sole()->dropped_reason)->toBe(OutboundEmail::REASON_SUPPRESSED)
+            ->and($this->mia->notifications()->count())->toBe(0);
+    });
+
+    app(TenantContext::class)->run($this->acme->id, fn () => $second->send(Mail::mailer()));
+
+    $notifications = $this->mia->notifications()->get();
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and(collect(contactMailSent()[0]->getCc())->map->getAddress()->all())->toBe(['lea@client.test'])
+        ->and($notifications)->toHaveCount(1)
+        ->and($notifications->first()->data['status'])->toBe('warning')
+        ->and($notifications->first()->data['title'])->toBe('Your email to Zoé Martin was sent without some copies')
+        ->and($notifications->first()->data['body'])->toBe('Paul Durand: The address is marked "Do not email" on a contact.');
 });

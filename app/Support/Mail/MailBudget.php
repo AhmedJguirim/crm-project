@@ -70,24 +70,25 @@ final class MailBudget
 
     /**
      * Counts one mail of this priority in every window that has a budget, unless one is over its limit. Each counter
-     * is incremented first and the returned count compared, so a refused call gives back what it counted.
+     * is incremented first and the returned count compared, so a refused call gives back what it counted. A mail to
+     * several people (To, Cc and Bcc) counts once per recipient (`$amount`, FEAT-195).
      *
      * @return string|null the refused window (`daily` before `hourly`), null when the mail was counted and may go
      */
-    public static function claim(MailPriority $priority): ?string
+    public static function claim(MailPriority $priority, int $amount = 1): ?string
     {
         $incremented = [];
 
         foreach (self::windows() as $window => $budget) {
             $key = self::key($window);
             $ttl = self::ttl($window);
-            $count = RateLimiter::increment($key, $ttl);
+            $count = RateLimiter::increment($key, $ttl, $amount);
             $incremented[] = [$key, $ttl];
             $limit = self::limit($priority, $budget);
 
             if ($limit !== null && $count > $limit) {
                 foreach ($incremented as [$incrementedKey, $incrementedTtl]) {
-                    RateLimiter::decrement($incrementedKey, $incrementedTtl);
+                    RateLimiter::decrement($incrementedKey, $incrementedTtl, $amount);
                 }
 
                 return $window;
@@ -98,16 +99,16 @@ final class MailBudget
     }
 
     /**
-     * Reads the counters without writing: the window in which the next mail of this priority would be refused.
+     * Reads the counters without writing: the window in which the next mail of this priority (to `$amount` people) would be refused.
      *
-     * @return string|null `daily`, `hourly`, or null when there is room
+     * @return string|null `daily`, `hourly`, or null when there is room for `$amount` more mails
      */
-    public static function roomFor(MailPriority $priority): ?string
+    public static function roomFor(MailPriority $priority, int $amount = 1): ?string
     {
         foreach (self::windows() as $window => $budget) {
             $limit = self::limit($priority, $budget);
 
-            if ($limit !== null && RateLimiter::attempts(self::key($window)) >= $limit) {
+            if ($limit !== null && RateLimiter::attempts(self::key($window)) + $amount > $limit) {
                 return $window;
             }
         }
