@@ -8,6 +8,7 @@ use App\Filament\Resources\Contacts\ContactResource;
 use App\Jobs\Middleware\WithTenantContext;
 use App\Models\Activity;
 use App\Models\Contact;
+use App\Models\Deal;
 use App\Models\Organization;
 use App\Models\OutboundEmail;
 use App\Models\User;
@@ -33,7 +34,7 @@ use Throwable;
  * The plain-text mail a member sends to a contact from the contact's page (FEAT-176). Like `InvoiceMail`, the queued
  * payload holds ids and the user's text only (no model) and is encrypted; at delivery everything is read again inside
  * the organization, and a delivery that is no longer allowed ends as a cancelled ledger row with a reason, never as a
- * failing job. A row that left `queued` is never sent twice. A delivered mail logs an Email activity on the contact. A
+ * failing job. A row that left `queued` is never sent twice. A delivered mail logs an Email activity on the contact, linked to the deal it was sent from (FEAT-189) when that deal still exists; a deleted deal never cancels the mail. A
  * delivery that ends not sent or failed tells its sender in the bell, without the address.
  */
 final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQueue, ShouldQueueAfterCommit
@@ -51,6 +52,7 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
         public int $organizationId,
         public string $subjectLine,
         public string $messageText,
+        public ?int $dealId = null,
     ) {}
 
     /**
@@ -198,6 +200,7 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
         rescue(fn (): Activity => Activity::create([
             'organization_id' => $contact->organization_id,
             'contact_id' => $contact->id,
+            'deal_id' => $this->dealId === null ? null : Deal::query()->whereKey($this->dealId)->value('id'),
             'user_id' => $sender->id,
             'type' => ActivityType::Email,
             'occurred_at' => now(),

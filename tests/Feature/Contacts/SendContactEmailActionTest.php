@@ -4,6 +4,7 @@ use App\Enums\ActivityType;
 use App\Enums\OrganizationRole;
 use App\Enums\OutboundEmailKind;
 use App\Enums\OutboundEmailStatus;
+use App\Filament\Actions\SendContactEmailAction;
 use App\Filament\Resources\Contacts\Pages\ViewContact;
 use App\Models\Activity;
 use App\Models\Contact;
@@ -136,8 +137,7 @@ it('refuses a contact that changed under the open modal, through the page check 
 
     contactActionNothingWritten();
 
-    $instance = $page->instance();
-    (new ReflectionMethod($instance, 'sendEmail'))->invoke($instance, ['subject' => 'Hello', 'message' => 'Body']);
+    SendContactEmailAction::send(Contact::withTrashed()->findOrFail($this->zoe->id), ['subject' => 'Hello', 'message' => 'Body']);
 
     $page->assertNotified(Notification::make()->danger()->title('Email not sent')->body($body));
     contactActionNothingWritten();
@@ -251,8 +251,7 @@ it('refuses a stored address the app cannot mail, offers no button and counts no
         ->assertActionDisabled('sendEmail')
         ->assertActionExists('sendEmail', fn ($action): bool => $action->getTooltip() === "Correct this contact's email address first.");
 
-    $instance = $page->instance();
-    (new ReflectionMethod($instance, 'sendEmail'))->invoke($instance, ['subject' => 'Hello', 'message' => 'Body']);
+    SendContactEmailAction::send(Contact::withTrashed()->findOrFail($this->zoe->id), ['subject' => 'Hello', 'message' => 'Body']);
 
     $page->assertNotified(Notification::make()->danger()->title('Email not sent')->body("This contact's email address cannot receive mail from the app. Correct it on the contact first."));
     contactActionNothingWritten();
@@ -265,8 +264,7 @@ it('refuses an unsendable address before the do not email check', function () {
     $this->zoe->update(['email' => '"a b"@example.com', 'do_not_email' => true]);
     $page = Livewire::test(ViewContact::class, ['record' => $this->zoe->getRouteKey()]);
 
-    $instance = $page->instance();
-    (new ReflectionMethod($instance, 'sendEmail'))->invoke($instance, ['subject' => 'Hello', 'message' => 'Body']);
+    SendContactEmailAction::send(Contact::withTrashed()->findOrFail($this->zoe->id), ['subject' => 'Hello', 'message' => 'Body']);
 
     $page->assertNotified(Notification::make()->danger()->title('Email not sent')->body("This contact's email address cannot receive mail from the app. Correct it on the contact first."));
     contactActionNothingWritten();

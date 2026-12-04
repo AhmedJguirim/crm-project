@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Deals\Pages;
 use App\Enums\DealStatus;
 use App\Filament\Actions\LogActivityAction;
 use App\Filament\Actions\QuickTaskAction;
+use App\Filament\Actions\SendContactEmailAction;
 use App\Filament\Resources\Contacts\ContactResource;
 use App\Filament\Resources\Deals\DealResource;
 use App\Filament\Resources\Deals\Schemas\DealForm;
@@ -89,6 +90,8 @@ class ViewDeal extends Page
             QuickTaskAction::makeForDeal('quickTask')
                 ->label('Quick Task')
                 ->color('primary'),
+
+            SendContactEmailAction::forDeal(),
 
             LogActivityAction::forDeal(),
 

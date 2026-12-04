@@ -6,6 +6,7 @@ use App\Enums\OutboundEmailKind;
 use App\Enums\OutboundEmailStatus;
 use App\Mail\ContactMail;
 use App\Models\Contact;
+use App\Models\Deal;
 use App\Models\OutboundEmail;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -26,16 +27,20 @@ final class ContactEmails
     public const int MAX_MESSAGE_LENGTH = 10000;
 
     /**
-     * @throws InvalidArgumentException when the contact's address is not one bare address, or the subject or message is not valid
+     * @throws InvalidArgumentException when the contact's address is not one bare address, the subject or message is not valid, or the deal is not in the contact's organization or not the contact's deal
      * @throws AuthorizationException when the sender is not a member of the contact's organization
      */
-    public function queue(Contact $contact, User $sender, string $subject, string $message): OutboundEmail
+    public function queue(Contact $contact, User $sender, string $subject, string $message, ?Deal $deal = null): OutboundEmail
     {
         $recipient = mb_strtolower(trim((string) $contact->email));
         $subject = trim($subject);
         $message = trim($message);
 
         $this->validate($recipient, $subject, $message);
+
+        if ($deal !== null && ($deal->organization_id !== $contact->organization_id || $deal->contact_id !== $contact->id)) {
+            throw new InvalidArgumentException('Invalid deal.');
+        }
 
         throw_unless($contact->organization?->hasMember($sender) === true, AuthorizationException::class);
 
@@ -49,7 +54,7 @@ final class ContactEmails
             'status' => OutboundEmailStatus::Queued,
         ]);
 
-        Mail::queue(new ContactMail($email->id, $contact->organization_id, $subject, $message));
+        Mail::queue(new ContactMail($email->id, $contact->organization_id, $subject, $message, $deal?->getKey()));
 
         return $email;
     }

@@ -9,6 +9,7 @@ use App\Filament\Resources\Contacts\ContactResource;
 use App\Mail\ContactMail;
 use App\Models\Activity;
 use App\Models\Contact;
+use App\Models\Deal;
 use App\Models\Organization;
 use App\Models\OutboundEmail;
 use App\Models\User;
@@ -315,4 +316,57 @@ it('is not stopped by a do not email contact with the same address in another or
     app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body');
 
     expect(contactMailSent())->toHaveCount(1);
+});
+
+it('carries the deal id in an encrypted payload that still holds only ids and text', function () {
+    $mail = new ContactMail(7, $this->acme->id, 'Hi', 'Body', 12);
+
+    expect($mail->dealId)->toBe(12)
+        ->and($mail)->toBeInstanceOf(ShouldBeEncrypted::class)
+        ->and($mail)->toBeInstanceOf(ShouldQueueAfterCommit::class)
+        ->and(serialize($mail))->not->toContain('Acme Studio')
+        ->and((new ContactMail(7, $this->acme->id, 'Hi', 'Body'))->dealId)->toBeNull();
+});
+
+it('refuses a deal that is not the contact deal and queues nothing', function (Closure $deal) {
+    Mail::fake();
+
+    expect(fn () => app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body', $deal($this)))
+        ->toThrow(InvalidArgumentException::class, 'Invalid deal.');
+
+    expect(OutboundEmail::withoutGlobalScopes()->count())->toBe(0);
+    Mail::assertNothingQueued();
+})->with([
+    'a deal of another contact' => [fn ($t) => Deal::factory()->create([
+        'organization_id' => $t->acme->id,
+        'contact_id' => Contact::factory()->create(['organization_id' => $t->acme->id])->id,
+    ])],
+    'a deal of another organization with the contact id forced' => [function ($t) {
+        $deal = Deal::factory()->create(['organization_id' => $t->globex->id]);
+        $deal->forceFill(['contact_id' => $t->zoe->id])->save();
+
+        return $deal;
+    }],
+]);
+
+it('queues with the deal id and links the activity to the deal', function () {
+    $deal = Deal::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->zoe->id]);
+
+    app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body', $deal);
+
+    $activity = Activity::forOrganization($this->acme->id)->sole();
+
+    expect(OutboundEmail::forOrganization($this->acme->id)->sole()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and($activity->deal_id)->toBe($deal->id)
+        ->and($activity->contact_id)->toBe($this->zoe->id);
+});
+
+it('never links the activity to a deal of another organization', function () {
+    $foreign = Deal::factory()->create(['organization_id' => $this->globex->id]);
+    $row = contactMailQueuedRow($this);
+
+    Mail::queue(new ContactMail($row->id, $this->acme->id, 'Hi', 'Body', $foreign->id));
+
+    expect($row->fresh()->status)->toBe(OutboundEmailStatus::Sent)
+        ->and(Activity::forOrganization($this->acme->id)->sole()->deal_id)->toBeNull();
 });
