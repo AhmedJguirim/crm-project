@@ -35,11 +35,14 @@ class ContactImportService
     /** What exports and templates write between values; the import splits on MULTI_VALUE_SEPARATOR and trims, so both read back the same. */
     public const MULTI_VALUE_JOINER = ImportCellParser::MULTI_VALUE_JOINER;
 
+    /** The column that turns the "Do not email" flag on; an import never turns it off. */
+    public const DO_NOT_EMAIL_COLUMN = 'do not email';
+
     /**
      * The columns of an import file that are not custom fields: what the import reads, in template order. Add a column
      * here before the import reads it.
      */
-    public const BASE_COLUMNS = ['name', 'email', 'phone', 'tags', 'status', 'lead source', 'company', 'company website', ...self::COMPANY_DETAIL_COLUMNS, ImportOwnerResolver::COLUMN];
+    public const BASE_COLUMNS = ['name', 'email', 'phone', 'tags', 'status', 'lead source', 'company', 'company website', ...self::COMPANY_DETAIL_COLUMNS, ImportOwnerResolver::COLUMN, self::DO_NOT_EMAIL_COLUMN];
 
     /**
      * The columns that fill a company the row creates (the others name the company). The company custom fields add
@@ -78,7 +81,7 @@ class ContactImportService
     /**
      * The columns whose cell can't be `-`: a contact can't be left without them, and tags and companies are only added.
      */
-    private const NOT_CLEARABLE_COLUMNS = ['name', 'email', 'status', 'tags', 'company', 'company website'];
+    private const NOT_CLEARABLE_COLUMNS = ['name', 'email', 'status', 'tags', 'company', 'company website', self::DO_NOT_EMAIL_COLUMN];
 
     /** The date format shown to users; ISO (`Y-m-d`) and a trailing time are accepted too. */
     public const DATE_FORMAT = ImportCellParser::DATE_FORMAT;
@@ -398,6 +401,17 @@ class ContactImportService
             }
         }
 
+        $doNotEmail = false;
+        $rawDoNotEmail = trim($row[self::DO_NOT_EMAIL_COLUMN] ?? '');
+
+        if ($rawDoNotEmail !== '') {
+            $doNotEmail = $this->parser->yesNoFromCell($rawDoNotEmail);
+
+            if ($doNotEmail === null) {
+                return ['success' => false, 'error' => "Invalid value for field '".self::DO_NOT_EMAIL_COLUMN."': {$rawDoNotEmail}"];
+            }
+        }
+
         $owner = $this->owners->forNewRecord($row);
 
         if ($owner['error'] !== null) {
@@ -459,7 +473,7 @@ class ContactImportService
         $tagIds = $this->resolveTagIds($row['tags'] ?? '');
 
         try {
-            $createdCompany = DB::transaction(function () use ($companyMatch, $companyDetails, $row, $email, $name, $phone, $status, $leadSource, $customFieldValues, $tagIds, $owner): ?Company {
+            $createdCompany = DB::transaction(function () use ($companyMatch, $companyDetails, $row, $email, $name, $phone, $status, $leadSource, $doNotEmail, $customFieldValues, $tagIds, $owner): ?Company {
                 $createdCompany = $companyMatch?->isNotFound() ? $this->createCompany($companyMatch, trim($row['company website'] ?? ''), $companyDetails, $owner['owner_id']) : null;
                 $company = $createdCompany ?? $companyMatch?->company;
 
@@ -471,13 +485,14 @@ class ContactImportService
                         'phone' => $phone,
                         'status' => $status,
                         'lead_source' => $leadSource,
+                        'do_not_email' => $doNotEmail,
                         'owner_id' => $owner['owner_id'],
                         'custom_field_values' => $customFieldValues,
                     ]));
                 } else {
                     $contact = Contact::withoutEvents(fn (): Contact => Contact::withTrashed()->createOrFirst(
                         ['organization_id' => $this->organizationId, 'email' => $email],
-                        ['name' => $name, 'phone' => $phone, 'status' => $status, 'lead_source' => $leadSource, 'owner_id' => $owner['owner_id'], 'custom_field_values' => $customFieldValues],
+                        ['name' => $name, 'phone' => $phone, 'status' => $status, 'lead_source' => $leadSource, 'do_not_email' => $doNotEmail, 'owner_id' => $owner['owner_id'], 'custom_field_values' => $customFieldValues],
                     ));
 
                     if (! $contact->wasRecentlyCreated) {
@@ -734,8 +749,9 @@ class ContactImportService
     }
 
     /**
-     * The new values of name, email, phone, status and lead source: only the cells that are filled, `-` clearing the
-     * phone and the lead source.
+     * The new values of name, email, phone, status, lead source and "do not email": only the cells that are filled,
+     * `-` clearing the phone and the lead source. "Do not email" can only be turned on ("Yes"); a "No" or a blank cell
+     * keeps the stored value.
      *
      * @param  array<string, string>  $row
      * @return array{attributes: array<string, mixed>, error: ?string}
@@ -798,6 +814,20 @@ class ContactImportService
             }
 
             $attributes[$column === 'status' ? 'status' : 'lead_source'] = $value;
+        }
+
+        $rawDoNotEmail = trim((string) ($row[self::DO_NOT_EMAIL_COLUMN] ?? ''));
+
+        if ($rawDoNotEmail !== '') {
+            $doNotEmail = $this->parser->yesNoFromCell($rawDoNotEmail);
+
+            if ($doNotEmail === null) {
+                return ['attributes' => [], 'error' => "Invalid value for field '".self::DO_NOT_EMAIL_COLUMN."': {$rawDoNotEmail}"];
+            }
+
+            if ($doNotEmail) {
+                $attributes['do_not_email'] = true;
+            }
         }
 
         return ['attributes' => $attributes, 'error' => null];

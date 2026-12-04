@@ -90,3 +90,23 @@ it('casts a custom field value by its type', function (string $type, string $raw
     'number' => ['number', '42', 42.0],
     'text is trimmed' => ['text', ' hi ', 'hi'],
 ]);
+
+it('reads a yes or no cell, ignoring case and spaces, and nothing else', function (string $raw, ?bool $expected) {
+    expect((new ImportCellParser)->yesNoFromCell($raw))->toBe($expected);
+})->with([
+    'Yes' => ['Yes', true],
+    'YES' => ['YES', true],
+    'padded' => ['  yes ', true],
+    'true' => ['TRUE', true],
+    'one' => ['1', true],
+    'No' => ['No', false],
+    'false' => ['False', false],
+    'zero' => ['0', false],
+    'blank' => ['', null],
+    'dash' => ['-', null],
+    'maybe' => ['maybe', null],
+    'two' => ['2', null],
+    'oui' => ['Oui', null],
+    'y' => ['y', null],
+    'yes with text' => ['yes please', null],
+]);

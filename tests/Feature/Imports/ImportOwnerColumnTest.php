@@ -268,7 +268,7 @@ describe('exports', function () {
 
         expect($csv)->toBe(['bob@example.com', '', 'carol@example.com', "'+sales@example.com"])
             ->and($xlsx)->toBe(['bob@example.com', '', 'carol@example.com', '+sales@example.com'])
-            ->and($index)->toBe(count(ContactExportWriter::COLUMNS) - 1);
+            ->and($index)->toBe(count(ContactExportWriter::COLUMNS) - 2);
     });
 
     it('writes the owner of a company before the contacts count', function () {

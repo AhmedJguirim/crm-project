@@ -6,6 +6,7 @@ use App\Enums\LeadSource;
 use App\Jobs\ExportContactsJob;
 use App\Jobs\ProcessContactImportJob;
 use App\Models\Contact;
+use App\Models\CustomField;
 use App\Models\User;
 use App\Services\Imports\TextPreservingExcelReader;
 use Database\Seeders\ItConsultingSeeder;
@@ -31,6 +32,7 @@ function roundTripSnapshot(Contact $contact): array
         'tags' => $contact->tags()->pluck('name')->sort()->values()->all(),
         'companies' => $contact->companies()->pluck('name')->sort()->values()->all(),
         'owner_id' => $contact->owner_id,
+        'do_not_email' => $contact->do_not_email,
         'custom_field_values' => collect($contact->custom_field_values)->sortKeys()->all(),
     ];
 }
@@ -259,3 +261,49 @@ it('changes nothing when its csv export, re-saved with a semicolon delimiter, is
         ->and(DatabaseNotification::where('notifiable_id', $this->user->id)->sole()->data['body'])->toStartWith('Created: 0 | Updated: '.count($before).' | Failed: 0')
         ->and($snapshots())->toEqual($before);
 });
+
+it('gives back the flag, and fails the same rows again from the failed rows file', function (string $format) {
+    $plan = CustomField::factory()->for($this->org)->create(['name' => 'Plan', 'type' => 'text', 'unique' => false, 'order' => 99]);
+    $flagged = Contact::forOrganization($this->org->id)->orderBy('id')->firstOrFail();
+    $plain = Contact::forOrganization($this->org->id)->where('id', '!=', $flagged->id)->orderBy('id')->firstOrFail();
+    $flagged->update(['do_not_email' => true]);
+    $plain->update(['do_not_email' => false, 'custom_field_values' => [...($plain->custom_field_values ?? []), $plan->key => '=SUM(1)']]);
+    $before = [roundTripSnapshot($flagged->fresh()), roundTripSnapshot($plain->fresh())];
+    $total = Contact::forOrganization($this->org->id)->count();
+    $file = ($this->exportAll)($format);
+
+    ($this->removeFromDatabase)($flagged);
+    ($this->removeFromDatabase)($plain);
+
+    $notification = ($this->importFile)($file, $format);
+    $after = [
+        roundTripSnapshot(Contact::forOrganization($this->org->id)->where('email', $flagged->email)->sole()),
+        roundTripSnapshot(Contact::forOrganization($this->org->id)->where('email', $plain->email)->sole()),
+    ];
+
+    $expected = $before;
+
+    if ($format === 'csv') {
+        $expected[1]['custom_field_values'][$plan->key] = "'=SUM(1)";
+    }
+
+    expect($before[0]['do_not_email'])->toBeTrue()
+        ->and($before[1]['do_not_email'])->toBeFalse()
+        ->and($notification->data['body'])->toContain('Imported: 2 | Failed: '.($total - 2))
+        ->and($after)->toEqual($expected);
+
+    $failedFiles = fn (): array => collect(Storage::disk('local')->files('contact-imports'))->filter(fn (string $path): bool => str_contains($path, 'failed-'))->values()->all();
+    $firstFailed = $failedFiles();
+
+    $again = ($this->importFile)($file, $format);
+
+    expect($again->data['body'])->toContain('Imported: 0 | Failed: '.$total)
+        ->and(Contact::forOrganization($this->org->id)->where('email', $flagged->email)->sole()->do_not_email)->toBeTrue();
+
+    $contents = Storage::disk('local')->get(array_values(array_diff($failedFiles(), $firstFailed))[0]);
+    $third = ($this->importFile)($contents, 'csv');
+
+    expect($third->data['body'])->toContain('Imported: 0 | Failed: '.$total)
+        ->and($third->data['body'])->toContain('already exists.')
+        ->and(Contact::forOrganization($this->org->id)->where('email', $flagged->email)->sole()->do_not_email)->toBeTrue();
+})->with(['xlsx', 'csv']);

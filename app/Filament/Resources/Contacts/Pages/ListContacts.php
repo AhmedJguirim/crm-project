@@ -78,7 +78,7 @@ class ListContacts extends ListRecords
                         ->label('What should the import do?')
                         ->options(ImportMode::class)
                         ->default(ImportMode::CreateOnly)
-                        ->helperText('Update modes match each row by its "id" column (from an exported file) or, when the id is blank, by its email. A blank cell keeps the current value, "-" clears it, tags are only added, and company details are only used for companies the row creates.')
+                        ->helperText('Update modes match each row by its "id" column (from an exported file) or, when the id is blank, by its email. A blank cell keeps the current value, "-" clears it, tags are only added, "do not email" can only be turned on (write "Yes"), and company details are only used for companies the row creates.')
                         ->required(),
                     FileUpload::make('file')
                         ->label('File')

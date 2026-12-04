@@ -49,6 +49,19 @@ class ImportCellParser
         };
     }
 
+    /**
+     * Reads a yes/no cell, ignoring case and surrounding spaces: `yes`, `true` and `1` are true; `no`, `false` and `0`
+     * are false; anything else, a blank cell included, is null.
+     */
+    public function yesNoFromCell(string $raw): ?bool
+    {
+        return match (mb_strtolower(trim($raw))) {
+            'yes', 'true', '1' => true,
+            'no', 'false', '0' => false,
+            default => null,
+        };
+    }
+
     public function parseNumber(string $raw): ?float
     {
         if ($this->dialect?->isEuropean() && preg_match('/^-?\d+,\d+$/', $raw) === 1) {

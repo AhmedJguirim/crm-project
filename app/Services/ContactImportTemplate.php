@@ -78,6 +78,7 @@ class ContactImportTemplate
             '12345',
             'United States',
             '',
+            'No',
             ...$this->customFields()->map(fn (CustomField $field): string|int|float|DateTimeInterface => $this->exampleCellValue($field))->all(),
             ...$this->companyCustomFields()->map(fn (CompanyCustomField $field): string|int|float|DateTimeInterface => $this->exampleCellValue($field))->all(),
         ];

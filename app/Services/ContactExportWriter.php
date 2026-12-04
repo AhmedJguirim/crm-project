@@ -26,7 +26,7 @@ use Illuminate\Support\Collection;
 class ContactExportWriter
 {
     /** The columns that are not custom fields. `id` is the record id; `all companies` is for people and the import ignores it. */
-    public const COLUMNS = ['id', 'name', 'email', 'phone', 'status', 'lead source', 'tags', 'company', 'company website', 'all companies', ImportOwnerResolver::COLUMN];
+    public const COLUMNS = ['id', 'name', 'email', 'phone', 'status', 'lead source', 'tags', 'company', 'company website', 'all companies', ImportOwnerResolver::COLUMN, ContactImportService::DO_NOT_EMAIL_COLUMN];
 
     /**
      * @param  Collection<int, CustomField>  $customFields  The active custom fields, in column order.
@@ -73,6 +73,7 @@ class ContactExportWriter
             (string) $companies->first()?->website,
             $companies->count() >= 2 ? $companies->pluck('name')->implode(ContactImportService::MULTI_VALUE_JOINER) : '',
             (string) $contact->owner?->email,
+            $contact->do_not_email ? 'Yes' : 'No',
             ...$this->customFields
                 ->map(fn (CustomField $field): string|int|float => ExportCells::customField($contact, $field, $format))
                 ->all(),

@@ -30,7 +30,9 @@ use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Support\Colors\Color;
 use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -51,6 +53,14 @@ class ContactsTable
                     ->placeholder('—')
                     ->searchable()
                     ->sortable(query: NullsLastSort::column('email')),
+
+                IconColumn::make('do_not_email')
+                    ->label('Do not email')
+                    ->boolean()
+                    ->trueIcon(Heroicon::OutlinedNoSymbol)
+                    ->trueColor('danger')
+                    ->falseIcon(false)
+                    ->toggleable(isToggledHiddenByDefault: true),
 
                 TextColumn::make('status')
                     ->badge()
@@ -98,6 +108,9 @@ class ContactsTable
                     ->label('Lead Source')
                     ->options(LeadSource::class)
                     ->multiple(),
+
+                TernaryFilter::make('do_not_email')
+                    ->label('Do not email'),
 
                 RecordKeySelectFilter::make('tags')
                     ->relationship('tags', 'name')
