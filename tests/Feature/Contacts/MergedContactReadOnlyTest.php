@@ -60,7 +60,8 @@ it('opens the merged contact read-only on its view and edit pages for every role
         ->assertActionVisible('mergedInto')
         ->assertActionHidden(EditAction::class)
         ->assertActionHidden('quickTask')
-        ->assertActionHidden('logActivity');
+        ->assertActionHidden('logActivity')
+        ->assertActionHidden('sendEmail');
 
     Livewire::test(EditContact::class, ['record' => $this->merged->id])
         ->assertOk()
@@ -83,6 +84,7 @@ it('keeps the edit page of a live contact', function () {
         ->assertActionVisible(EditAction::class)
         ->assertActionVisible('quickTask')
         ->assertActionVisible('logActivity')
+        ->assertActionVisible('sendEmail')
         ->assertDontSee('This record is read-only');
 
     Livewire::test(EditContact::class, ['record' => $this->ada->id])

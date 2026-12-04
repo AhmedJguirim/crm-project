@@ -1,0 +1,85 @@
+<?php
+
+namespace App\Services\Contacts;
+
+use App\Enums\OutboundEmailKind;
+use App\Enums\OutboundEmailStatus;
+use App\Mail\ContactMail;
+use App\Models\Contact;
+use App\Models\OutboundEmail;
+use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Validator;
+use InvalidArgumentException;
+
+/**
+ * The server-side entry point that queues a plain-text mail to a contact's address (FEAT-176): writes the ledger row,
+ * then queues `ContactMail`, which re-reads everything in the organization at delivery. The recipient is always the
+ * contact's own email, never a caller-supplied address. It checks neither suppression nor the caps up front (the
+ * caller refuses with messages; delivery re-checks suppression).
+ */
+final class ContactEmails
+{
+    public const int MAX_SUBJECT_LENGTH = 200;
+
+    public const int MAX_MESSAGE_LENGTH = 10000;
+
+    /**
+     * @throws InvalidArgumentException when the contact's address is not one bare address, or the subject or message is not valid
+     * @throws AuthorizationException when the sender is not a member of the contact's organization
+     */
+    public function queue(Contact $contact, User $sender, string $subject, string $message): OutboundEmail
+    {
+        $recipient = mb_strtolower(trim((string) $contact->email));
+        $subject = trim($subject);
+        $message = trim($message);
+
+        $this->validate($recipient, $subject, $message);
+
+        throw_unless($contact->organization?->hasMember($sender) === true, AuthorizationException::class);
+
+        $email = OutboundEmail::create([
+            'organization_id' => $contact->organization_id,
+            'sender_id' => $sender->id,
+            'contact_id' => $contact->id,
+            'invoice_id' => null,
+            'kind' => OutboundEmailKind::Contact,
+            'recipient_email' => $recipient,
+            'status' => OutboundEmailStatus::Queued,
+        ]);
+
+        Mail::queue(new ContactMail($email->id, $contact->organization_id, $subject, $message));
+
+        return $email;
+    }
+
+    /**
+     * Whether the address is one bare address the app can mail: no whitespace, comma, semicolon or angle bracket
+     * (the contact form's email rule also accepts a quoted local part such as `"a b"@example.com`), valid by RFC and
+     * at most 254 characters. The address is trimmed and lower-cased first, as `queue()` does.
+     */
+    public static function isSendableAddress(?string $email): bool
+    {
+        $address = mb_strtolower(trim((string) $email));
+
+        return $address !== ''
+            && preg_match('/[\s,;<>]/', $address) === 0
+            && Validator::make(['recipient' => $address], ['recipient' => ['required', 'string', 'max:254', 'email:rfc']])->passes();
+    }
+
+    private function validate(string $recipient, string $subject, string $message): void
+    {
+        if (! self::isSendableAddress($recipient)) {
+            throw new InvalidArgumentException('Invalid recipient.');
+        }
+
+        if ($subject === '' || mb_strlen($subject) > self::MAX_SUBJECT_LENGTH || preg_match('/[\r\n]/', $subject) === 1) {
+            throw new InvalidArgumentException('Invalid subject.');
+        }
+
+        if ($message === '' || mb_strlen($message) > self::MAX_MESSAGE_LENGTH) {
+            throw new InvalidArgumentException('Invalid message.');
+        }
+    }
+}

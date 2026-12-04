@@ -1,0 +1,256 @@
+<?php
+
+namespace App\Mail;
+
+use App\Enums\ActivityType;
+use App\Enums\OutboundEmailStatus;
+use App\Filament\Resources\Contacts\ContactResource;
+use App\Jobs\Middleware\WithTenantContext;
+use App\Models\Activity;
+use App\Models\Contact;
+use App\Models\Organization;
+use App\Models\OutboundEmail;
+use App\Models\User;
+use App\Support\Mail\EmailSuppression;
+use App\Support\NotificationText;
+use App\Support\Tenancy\TenantContext;
+use Filament\Actions\Action;
+use Filament\Notifications\Notification;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Mail\Factory;
+use Illuminate\Contracts\Mail\Mailer;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
+use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Address;
+use Illuminate\Mail\Mailables\Content;
+use Illuminate\Mail\Mailables\Envelope;
+use Illuminate\Mail\SentMessage;
+use Throwable;
+
+/**
+ * The plain-text mail a member sends to a contact from the contact's page (FEAT-176). Like `InvoiceMail`, the queued
+ * payload holds ids and the user's text only (no model) and is encrypted; at delivery everything is read again inside
+ * the organization, and a delivery that is no longer allowed ends as a cancelled ledger row with a reason, never as a
+ * failing job. A row that left `queued` is never sent twice. A delivered mail logs an Email activity on the contact. A
+ * delivery that ends not sent or failed tells its sender in the bell, without the address.
+ */
+final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQueue, ShouldQueueAfterCommit
+{
+    use Queueable;
+
+    private ?OutboundEmail $email = null;
+
+    private ?Organization $organization = null;
+
+    private ?User $sender = null;
+
+    public function __construct(
+        public int $outboundEmailId,
+        public int $organizationId,
+        public string $subjectLine,
+        public string $messageText,
+    ) {}
+
+    /**
+     * @return list<WithTenantContext>
+     */
+    public function middleware(): array
+    {
+        return [new WithTenantContext($this->organizationId)];
+    }
+
+    /**
+     * Re-checked when the queued mail is delivered, in this order: the ledger row is still queued, the organization,
+     * the contact (not deleted, not merged, same address) and the sender's membership still stand, the address is not
+     * suppressed, the global budget allows it.
+     *
+     * @param  Factory|Mailer  $mailer
+     */
+    public function send($mailer): ?SentMessage
+    {
+        $email = OutboundEmail::query()->find($this->outboundEmailId);
+
+        if ($email === null || $email->status !== OutboundEmailStatus::Queued) {
+            return null;
+        }
+
+        $organization = Organization::query()->find($this->organizationId);
+
+        if ($organization === null) {
+            return $this->cancel($email, OutboundEmail::REASON_ORGANIZATION_DELETED);
+        }
+
+        $contact = Contact::query()->find($email->contact_id);
+
+        if ($contact === null || $contact->isMerged()) {
+            return $this->cancel($email, OutboundEmail::REASON_CONTACT_UNAVAILABLE);
+        }
+
+        if (mb_strtolower(trim((string) $contact->email)) !== $email->recipient_email) {
+            return $this->cancel($email, OutboundEmail::REASON_RECIPIENT_CHANGED);
+        }
+
+        $sender = $email->sender;
+
+        if ($sender === null || ! $organization->hasMember($sender)) {
+            return $this->cancel($email, OutboundEmail::REASON_SENDER_NOT_MEMBER);
+        }
+
+        if (EmailSuppression::suppressingContact($this->organizationId, $email->recipient_email) !== null) {
+            return $this->cancel($email, OutboundEmail::REASON_SUPPRESSED);
+        }
+
+        $this->email = $email;
+        $this->organization = $organization;
+        $this->sender = $sender;
+
+        $sent = parent::send($mailer);
+
+        if ($sent === null) {
+            return $this->cancel($email, OutboundEmail::REASON_BUDGET);
+        }
+
+        $email->update([
+            'status' => OutboundEmailStatus::Sent,
+            'sent_at' => now(),
+            'provider_message_id' => $sent->getMessageId(),
+        ]);
+
+        $this->logActivity($contact, $sender);
+
+        return $sent;
+    }
+
+    /**
+     * After the last attempt: runs without the tenant middleware, so the row is read for its organization. The
+     * exception is never logged here, it can quote the address.
+     */
+    public function failed(Throwable $exception): void
+    {
+        $email = OutboundEmail::forOrganization($this->organizationId)
+            ->whereKey($this->outboundEmailId)
+            ->where('status', OutboundEmailStatus::Queued)
+            ->first();
+
+        if ($email === null) {
+            return;
+        }
+
+        $email->update([
+            'status' => OutboundEmailStatus::Failed,
+            'status_reason' => OutboundEmail::REASON_TRANSPORT,
+        ]);
+
+        $this->notifySender($email);
+    }
+
+    public function envelope(): Envelope
+    {
+        return new Envelope(
+            from: new Address(config('mail.from.address'), $this->organization->name),
+            to: [$this->email->recipient_email],
+            replyTo: [new Address($this->sender->email, $this->sender->name)],
+            subject: $this->subjectLine,
+        );
+    }
+
+    public function content(): Content
+    {
+        return new Content(
+            markdown: 'emails.contact',
+            with: ['paragraphs' => self::paragraphs($this->messageText)],
+        );
+    }
+
+    /**
+     * The message as paragraphs of lines: blank lines separate paragraphs, every line is trimmed, empty lines and
+     * paragraphs are dropped.
+     *
+     * @return list<list<string>>
+     */
+    public static function paragraphs(string $message): array
+    {
+        $paragraphs = [];
+
+        foreach (preg_split('/\R{2,}/', trim($message)) ?: [] as $paragraph) {
+            $lines = array_values(array_filter(
+                array_map('trim', preg_split('/\R/', $paragraph) ?: []),
+                fn (string $line): bool => $line !== '',
+            ));
+
+            if ($lines !== []) {
+                $paragraphs[] = $lines;
+            }
+        }
+
+        return $paragraphs;
+    }
+
+    /**
+     * Writes the Email activity of a delivered mail on the contact, through the model so the segment resync is
+     * queued. The mail has already left and its ledger row is final, so a failure here is reported and never fails
+     * the job.
+     */
+    private function logActivity(Contact $contact, User $sender): void
+    {
+        rescue(fn (): Activity => Activity::create([
+            'organization_id' => $contact->organization_id,
+            'contact_id' => $contact->id,
+            'user_id' => $sender->id,
+            'type' => ActivityType::Email,
+            'occurred_at' => now(),
+            'subject' => $this->subjectLine,
+            'notes' => trim($this->messageText),
+        ]));
+    }
+
+    private function cancel(OutboundEmail $email, string $reason): null
+    {
+        $email->update([
+            'status' => OutboundEmailStatus::Cancelled,
+            'status_reason' => $reason,
+        ]);
+
+        $this->notifySender($email);
+
+        return null;
+    }
+
+    /**
+     * Tells the sender in the bell that the row just ended not sent or failed: only a sender who still exists and is
+     * still a member of the organization, never the recipient's address, and a notification that cannot be written is
+     * reported and never fails the job or touches the ledger row.
+     */
+    private function notifySender(OutboundEmail $email): void
+    {
+        rescue(fn () => app(TenantContext::class)->run($this->organizationId, function () use ($email): void {
+            $organization = Organization::query()->find($this->organizationId);
+            $sender = $email->sender_id === null ? null : User::query()->find($email->sender_id);
+
+            if ($organization === null || $sender === null || ! $organization->hasMember($sender)) {
+                return;
+            }
+
+            $contact = $email->contact;
+            $failed = $email->status === OutboundEmailStatus::Failed;
+
+            $notification = Notification::make()
+                ->title(NotificationText::plain($contact === null ? 'An email to a contact was not sent' : "Your email to {$contact->name} was not sent"))
+                ->body(NotificationText::plain($email->statusReasonText() ?? 'The email was not sent.'));
+
+            $failed ? $notification->danger() : $notification->warning();
+
+            if ($contact !== null) {
+                $notification->actions([
+                    Action::make('viewContact')
+                        ->label('View contact')
+                        ->url(ContactResource::getUrl('view', ['record' => $contact], tenant: $organization)),
+                ]);
+            }
+
+            $notification->sendToDatabase($sender);
+        }));
+    }
+}

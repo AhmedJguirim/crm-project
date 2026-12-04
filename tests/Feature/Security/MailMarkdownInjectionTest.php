@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\OrganizationRole;
+use App\Mail\ContactMail;
 use App\Mail\OrganizationInvitationMail;
 use App\Mail\SecuredMarkdown;
 use App\Models\Organization;
@@ -47,6 +48,19 @@ test('the invitation mail shows names as typed', function () {
         ->toContain('Acme](https://evil.example/login) [Accept here')
         ->toContain('[Boss](https://evil.example/u)')
         ->toContain('href="'.OrganizationInvite::acceptUrl($token).'"');
+});
+
+test('the contact mail shows the message as typed', function () {
+    $mail = new ContactMail(1, $this->acme->id, 'Hi', "[x](https://evil.example) and <b>x</b>\nsecond line\n\n\\[y](https://evil.example/b)");
+    $content = $mail->content();
+    $rendered = app(Markdown::class)->render($content->markdown, $content->with);
+
+    expect((string) $rendered)
+        ->not->toContain('<a href="https://evil.example')
+        ->not->toContain('href="https://evil.example')
+        ->not->toContain('<b>')
+        ->toContain('[x](https://evil.example) and &lt;b&gt;x&lt;/b&gt;')
+        ->toContain('second line');
 });
 
 test('task reminder mails show the title as typed', function (string $notification, string $line) {

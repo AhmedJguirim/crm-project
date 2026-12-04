@@ -138,6 +138,8 @@ it('gives every reason its sentence and null for none or an unknown one', functi
     'attachment_too_large' => [OutboundEmail::REASON_ATTACHMENT_TOO_LARGE, 'The invoice PDF is larger than 5 MB.'],
     'budget' => [OutboundEmail::REASON_BUDGET, 'The app had reached its email limit. Send it again later.'],
     'transport' => [OutboundEmail::REASON_TRANSPORT, 'The mail server did not accept it. Check the address and send it again.'],
+    'contact_unavailable' => [OutboundEmail::REASON_CONTACT_UNAVAILABLE, 'The contact was deleted or merged before the email left.'],
+    'recipient_changed' => [OutboundEmail::REASON_RECIPIENT_CHANGED, "The contact's email address changed before the email left. Check it and send again."],
     'none' => [null, null],
     'unknown' => ['something_else', null],
 ]);
