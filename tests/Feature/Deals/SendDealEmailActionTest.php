@@ -94,7 +94,7 @@ it('lets a member send an email from the deal page and logs it on the deal and t
     $action = $page->instance()->getMountedAction();
 
     expect($action->getModalHeading())->toBe('Email Zoé Martin')
-        ->and($action->getModalDescription())->toBe('To zoe@client.test. Replies go to your email address. The email is logged on the contact and on this deal.');
+        ->and($action->getModalDescription())->toBe('To zoe@client.test. Replies go to your email address. The email is logged on each contact and on this deal.');
 
     $page->setActionData(['subject' => 'Proposal', 'message' => "Hi Zoé,\n\nThe quote is attached to the deal.\n\nMia", 'contact_id' => $this->zoe->id])
         ->callMountedAction()

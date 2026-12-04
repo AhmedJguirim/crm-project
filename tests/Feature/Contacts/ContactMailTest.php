@@ -723,3 +723,65 @@ it('tells the sender once about a Cc dropped by an attempt that failed, when a l
         ->and($notifications->first()->data['title'])->toBe('Your email to Zoé Martin was sent without some copies')
         ->and($notifications->first()->data['body'])->toBe('Paul Durand: The address is marked "Do not email" on a contact.');
 });
+
+function contactMailCcReachSetUp(object $t): void
+{
+    contactMailCcSetUp($t);
+    $t->hooli = Company::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Hooli']);
+    $t->hank = Contact::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Hank Hill', 'email' => 'hank@hooli.test']);
+    $t->hooli->contacts()->attach([$t->zoe->id, $t->hank->id]);
+    $t->omar = Contact::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Omar Outside', 'email' => 'omar@client.test']);
+    $t->umbrella = Company::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Umbrella']);
+    $t->uma = Contact::factory()->create(['organization_id' => $t->acme->id, 'name' => 'Uma Old', 'email' => 'uma@umbrella.test']);
+    $t->umbrella->contacts()->attach([$t->zoe->id, $t->uma->id]);
+    $t->umbrella->delete();
+    $t->deal = Deal::factory()->create(['organization_id' => $t->acme->id, 'contact_id' => $t->zoe->id, 'company_id' => $t->company->id]);
+}
+
+it('refuses a Cc not reachable from the contact or deal context before writing anything (FEAT-196)', function (Closure $context) {
+    contactMailCcReachSetUp($this);
+    Mail::fake();
+
+    [$deal, $cc] = $context($this);
+
+    expect(fn () => app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body', $deal, null, [$cc]))
+        ->toThrow(InvalidArgumentException::class, 'Invalid cc.');
+
+    expect(OutboundEmail::withoutGlobalScopes()->count())->toBe(0)
+        ->and(OutboundEmailCc::withoutGlobalScopes()->count())->toBe(0);
+    Mail::assertNothingQueued();
+})->with([
+    'no deal, a contact without a company' => [fn ($t) => [null, $t->omar]],
+    'no deal, a contact of a deleted company' => [fn ($t) => [null, $t->uma]],
+    'no deal, a contact of a company the To contact is not linked to' => [function ($t) {
+        $t->hooli->contacts()->detach($t->zoe);
+
+        return [null, $t->hank];
+    }],
+    'a deal, a contact of another company than the deal company' => [fn ($t) => [$t->deal, $t->hank]],
+    'a deal without a company' => [function ($t) {
+        $t->deal->update(['company_id' => null]);
+
+        return [$t->deal->fresh(), $t->paul];
+    }],
+    'a deal whose company is deleted' => [function ($t) {
+        $t->company->delete();
+
+        return [$t->deal->fresh(), $t->paul];
+    }],
+    'no deal, the shared company is deleted' => [function ($t) {
+        $t->hooli->delete();
+
+        return [null, $t->hank];
+    }],
+]);
+
+it('accepts a Cc sharing a company with the contact, and a Cc of the deal company (FEAT-196)', function () {
+    contactMailCcReachSetUp($this);
+
+    $first = app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body', null, null, [$this->hank]);
+    $second = app(ContactEmails::class)->queue($this->zoe, $this->mia, 'Hi', 'Body', $this->deal, null, [$this->paul]);
+
+    expect(contactMailCcs($this, $first)->pluck('recipient_email')->all())->toBe(['hank@hooli.test'])
+        ->and(contactMailCcs($this, $second)->pluck('recipient_email')->all())->toBe(['paul@client.test']);
+});

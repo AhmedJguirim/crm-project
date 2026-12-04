@@ -12,6 +12,7 @@ use App\Models\OutboundEmail;
 use App\Models\OutboundEmailCc;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
@@ -34,7 +35,7 @@ final class ContactEmails
     /**
      * @param  list<Contact>  $ccContacts  the contacts to copy (Cc): their own addresses are read here, never supplied
      *
-     * @throws InvalidArgumentException when the contact's address is not one bare address, the subject or message is not valid, or the deal is not in the contact's organization or not the contact's deal, or the company is not in the contact's organization or not linked to the contact, or a Cc contact is not valid (more than `MAX_CC`, another organization, the To contact, merged, deleted, an address the app cannot mail, a repeated address, or not linked to the company)
+     * @throws InvalidArgumentException when the contact's address is not one bare address, the subject or message is not valid, or the deal is not in the contact's organization or not the contact's deal, or the company is not in the contact's organization or not linked to the contact, or a Cc contact is not valid (more than `MAX_CC`, another organization, the To contact, merged, deleted, an address the app cannot mail, a repeated address, or not reachable: not linked to the company, to the deal's company, or sharing no live company with the contact)
      * @throws AuthorizationException when the sender is not a member of the contact's organization
      */
     public function queue(Contact $contact, User $sender, string $subject, string $message, ?Deal $deal = null, ?Company $company = null, array $ccContacts = []): OutboundEmail
@@ -53,7 +54,7 @@ final class ContactEmails
             throw new InvalidArgumentException('Invalid company.');
         }
 
-        $ccAddresses = $this->validateCc($contact, $recipient, $company, $ccContacts);
+        $ccAddresses = $this->validateCc($contact, $recipient, $deal, $company, $ccContacts);
 
         throw_unless($contact->organization?->hasMember($sender) === true, AuthorizationException::class);
 
@@ -105,7 +106,7 @@ final class ContactEmails
      *
      * @throws InvalidArgumentException
      */
-    private function validateCc(Contact $contact, string $recipient, ?Company $company, array $ccContacts): array
+    private function validateCc(Contact $contact, string $recipient, ?Deal $deal, ?Company $company, array $ccContacts): array
     {
         if (count($ccContacts) > self::MAX_CC) {
             throw new InvalidArgumentException('Invalid cc.');
@@ -124,7 +125,7 @@ final class ContactEmails
                 || $ccContact->trashed()
                 || ! self::isSendableAddress($address)
                 || isset($seen[$address])
-                || ($company !== null && ! $company->contacts()->withoutGlobalScope('organization')->whereKey($ccContact->id)->exists())
+                || ! $this->ccIsReachable($contact, $ccContact, $deal, $company)
             ) {
                 throw new InvalidArgumentException('Invalid cc.');
             }
@@ -134,6 +135,35 @@ final class ContactEmails
         }
 
         return $addresses;
+    }
+
+    /**
+     * Whether the Cc contact can be copied from this context: linked to the company when one is given, else to the
+     * deal's live company when a deal is given, else sharing a live company with the contact. A deleted or merged
+     * company never makes a Cc reachable.
+     */
+    private function ccIsReachable(Contact $contact, Contact $ccContact, ?Deal $deal, ?Company $company): bool
+    {
+        if ($company !== null) {
+            return $company->contacts()->withoutGlobalScope('organization')->whereKey($ccContact->id)->exists();
+        }
+
+        $companies = Company::query()
+            ->withoutGlobalScope('organization')
+            ->where('organization_id', $contact->organization_id);
+
+        if ($deal !== null) {
+            return $deal->company_id !== null
+                && $companies
+                    ->whereKey($deal->company_id)
+                    ->whereHas('contacts', fn (Builder $query): Builder => $query->withoutGlobalScope('organization')->whereKey($ccContact->id))
+                    ->exists();
+        }
+
+        return $companies
+            ->whereHas('contacts', fn (Builder $query): Builder => $query->withoutGlobalScope('organization')->whereKey($contact->id))
+            ->whereHas('contacts', fn (Builder $query): Builder => $query->withoutGlobalScope('organization')->whereKey($ccContact->id))
+            ->exists();
     }
 
     private function validate(string $recipient, string $subject, string $message): void

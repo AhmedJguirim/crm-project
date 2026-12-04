@@ -14,17 +14,21 @@ use App\Support\NotificationText;
 use App\Support\Security\SecurityLog;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Arr;
 use Throwable;
 
 /**
  * The Send email action shared by View contact (FEAT-176), View deal (FEAT-189) and Edit company (FEAT-194): a
- * plain-text mail queued to a contact's own address, with up to `MAX_CC` other contacts of the company copied on the
- * company page (FEAT-195). The recipients are never taken from the form data.
+ * plain-text mail queued to a contact's own address, with up to `MAX_CC` other contacts copied (FEAT-195 on the
+ * company page, FEAT-196 on View contact and View deal: contacts sharing a company with the contact, or contacts of
+ * the deal's company). The recipients are never taken from the form data.
  */
 final class SendContactEmailAction
 {
@@ -50,11 +54,15 @@ final class SendContactEmailAction
                 default => null,
             })
             ->modalHeading(fn (Contact $record): string => 'Email '.$record->name)
-            ->modalDescription(fn (Contact $record): string => 'To '.$record->email.'. Replies go to your email address.')
+            ->modalDescription(fn (Contact $record): string => 'To '.$record->email.'. Replies go to your email address. The email is logged on each contact.')
             ->modalSubmitActionLabel('Send')
-            ->schema(self::fields())
-            ->fillForm(fn (Contact $record): array => self::defaults($record))
-            ->action(fn (array $data, Contact $record) => self::send($record->refresh(), $data));
+            ->schema([
+                self::ccField(fn (Contact $record): array => self::contactCcOptions($record), 'A contact in Cc no longer shares a company with this contact. Remove it.')
+                    ->helperText('Only contacts that share a company with this contact can be copied.'),
+                ...self::fields(),
+            ])
+            ->fillForm(fn (Contact $record): array => self::defaults($record) + ['cc_contact_ids' => []])
+            ->action(fn (array $data, Contact $record) => self::sendForContact($record->refresh(), $data));
     }
 
     /**
@@ -71,15 +79,17 @@ final class SendContactEmailAction
             ->disabled(fn (Deal $record): bool => self::dealRecipientProblem($record) !== null)
             ->tooltip(fn (Deal $record): ?string => self::dealRecipientProblem($record))
             ->modalHeading(fn (Deal $record): string => 'Email '.$record->contact?->name)
-            ->modalDescription(fn (Deal $record): string => 'To '.$record->contact?->email.'. Replies go to your email address. The email is logged on the contact and on this deal.')
+            ->modalDescription(fn (Deal $record): string => 'To '.$record->contact?->email.'. Replies go to your email address. The email is logged on each contact and on this deal.')
             ->modalSubmitActionLabel('Send')
             ->schema([
+                self::ccField(fn (Deal $record): array => self::dealCcOptions($record), "A contact in Cc is no longer linked to this deal's company. Remove it.")
+                    ->helperText(fn (Deal $record): string => $record->company()->exists() ? "Only contacts of this deal's company can be copied." : 'Link a company to this deal to copy its contacts.'),
                 ...self::fields(),
                 RecordKeyField::hidden('contact_id'),
             ])
             ->fillForm(fn (Deal $record): array => $record->contact === null
-                ? ['contact_id' => $record->contact_id]
-                : self::defaults($record->contact) + ['contact_id' => $record->contact_id])
+                ? ['contact_id' => $record->contact_id, 'cc_contact_ids' => []]
+                : self::defaults($record->contact) + ['contact_id' => $record->contact_id, 'cc_contact_ids' => []])
             ->action(fn (array $data, Deal $record) => self::sendForDeal($record->refresh(), $data));
     }
 
@@ -111,21 +121,12 @@ final class SendContactEmailAction
                         'required' => 'Pick a contact to email.',
                         'in' => 'This contact can no longer be emailed from this company. Pick another one.',
                     ]),
-                RecordKeyField::multiSelect('cc_contact_ids')
-                    ->label('Cc')
-                    ->options(fn (Company $record): array => self::companyRecipientOptions($record))
-                    ->searchable()
-                    ->maxItems(self::MAX_CC)
-                    ->placeholder('Copy other contacts (optional)')
+                self::ccField(fn (Company $record): array => self::companyRecipientOptions($record), 'A contact in Cc can no longer be emailed from this company. Remove it.')
                     ->rule(fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get): void {
                         if (is_array($value) && is_numeric($get('contact_id')) && in_array((int) $get('contact_id'), array_map('intval', $value), true)) {
                             $fail('The contact in To cannot also be in Cc.');
                         }
-                    })
-                    ->validationMessages([
-                        'max' => 'You can copy at most 5 contacts.',
-                        '*.in' => 'A contact in Cc can no longer be emailed from this company. Remove it.',
-                    ]),
+                    }),
                 ...self::fields(),
             ])
             ->fillForm(function (Company $record): array {
@@ -292,7 +293,127 @@ final class SendContactEmailAction
             return;
         }
 
-        self::send($contact, $data, $deal);
+        $ccIds = self::pickedCcIds($data, $contact->getKey());
+
+        if ($ccIds === null) {
+            return;
+        }
+
+        if ($ccIds === []) {
+            self::send($contact, $data, $deal);
+
+            return;
+        }
+
+        $company = $deal->company()->first();
+
+        if ($company === null) {
+            self::refuse('Email not sent', 'This deal has no company any more, so no one can be copied. Remove the contacts in Cc and send again.');
+
+            return;
+        }
+
+        $ccContacts = $company->contacts()->whereKey($ccIds)->orderBy('contacts.name')->orderBy('contacts.id')->get();
+
+        if ($ccContacts->count() !== count($ccIds)) {
+            self::refuse('Email not sent', "A contact in Cc is no longer linked to this deal's company. Remove it and send again.");
+
+            return;
+        }
+
+        self::send($contact, $data, $deal, null, $ccContacts->all());
+    }
+
+    /**
+     * Mails the contact with other contacts copied (FEAT-196). The Cc ids must be a list of at most `MAX_CC` ids of
+     * other contacts that still share a live company with the contact; otherwise a notification refuses, nothing is
+     * written or counted. A merged or deleted Cc contact is not found and lands in the same refusal. Then `send()`
+     * applies the contact checks to the To and each Cc contact.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function sendForContact(Contact $contact, array $data): void
+    {
+        $ccIds = self::pickedCcIds($data, $contact->getKey());
+
+        if ($ccIds === null) {
+            return;
+        }
+
+        if ($ccIds === []) {
+            self::send($contact, $data);
+
+            return;
+        }
+
+        $companyIds = $contact->companies()->pluck('companies.id');
+        $ccContacts = Contact::query()
+            ->whereKey($ccIds)
+            ->whereHas('companies', fn (Builder $companies): Builder => $companies->whereIn('companies.id', $companyIds))
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get();
+
+        if ($ccContacts->count() !== count($ccIds)) {
+            self::refuse('Email not sent', 'A contact in Cc no longer shares a company with this contact. Remove it and send again.');
+
+            return;
+        }
+
+        self::send($contact, $data, null, null, $ccContacts->all());
+    }
+
+    /**
+     * The Cc ids of the form: a list of unique ids, at most `MAX_CC`, not the To contact. A refusal is notified and
+     * returns null (nothing written); the caller then stops.
+     *
+     * @param  array<string, mixed>  $data
+     * @return list<int>|null
+     */
+    private static function pickedCcIds(array $data, int $toId): ?array
+    {
+        $ccIds = $data['cc_contact_ids'] ?? [];
+
+        if (! is_array($ccIds) || collect($ccIds)->contains(fn (mixed $id): bool => ! is_numeric($id))) {
+            self::refuse('Email not sent', 'Pick the contacts to copy again.');
+
+            return null;
+        }
+
+        $ccIds = array_values(array_unique(array_map('intval', $ccIds)));
+
+        if (count($ccIds) > self::MAX_CC) {
+            self::refuse('Email not sent', 'You can copy at most 5 contacts.');
+
+            return null;
+        }
+
+        if (in_array($toId, $ccIds, true)) {
+            self::refuse('Email not sent', 'The contact in To cannot also be in Cc.');
+
+            return null;
+        }
+
+        return $ccIds;
+    }
+
+    /**
+     * The Cc picker shared by the four send email actions: ids only, at most `MAX_CC`.
+     *
+     * @param  Closure(): array<int, string>  $options
+     */
+    private static function ccField(Closure $options, string $notReachableMessage): Select
+    {
+        return RecordKeyField::multiSelect('cc_contact_ids')
+            ->label('Cc')
+            ->options($options)
+            ->searchable()
+            ->maxItems(self::MAX_CC)
+            ->placeholder('Copy other contacts (optional)')
+            ->validationMessages([
+                'max' => 'You can copy at most 5 contacts.',
+                '*.in' => $notReachableMessage,
+            ]);
     }
 
     /**
@@ -327,25 +448,9 @@ final class SendContactEmailAction
             return;
         }
 
-        $ccIds = $data['cc_contact_ids'] ?? [];
+        $ccIds = self::pickedCcIds($data, $contact->getKey());
 
-        if (! is_array($ccIds) || collect($ccIds)->contains(fn (mixed $id): bool => ! is_numeric($id))) {
-            self::refuse('Email not sent', 'Pick the contacts to copy again.');
-
-            return;
-        }
-
-        $ccIds = array_values(array_unique(array_map('intval', $ccIds)));
-
-        if (count($ccIds) > self::MAX_CC) {
-            self::refuse('Email not sent', 'You can copy at most 5 contacts.');
-
-            return;
-        }
-
-        if (in_array($contact->getKey(), $ccIds, true)) {
-            self::refuse('Email not sent', 'The contact in To cannot also be in Cc.');
-
+        if ($ccIds === null) {
             return;
         }
 
@@ -382,15 +487,62 @@ final class SendContactEmailAction
      */
     private static function companyRecipientOptions(Company $company): array
     {
-        $options = [];
-
-        $contacts = $company->contacts()
+        return self::recipientOptions($company->contacts()
             ->whereNull('contacts.merged_into_id')
             ->whereNotNull('contacts.email')
             ->orderBy('contacts.name')
             ->orderBy('contacts.id')
             ->limit(self::MAX_COMPANY_RECIPIENTS)
-            ->get(['contacts.id', 'contacts.name', 'contacts.email']);
+            ->get(['contacts.id', 'contacts.name', 'contacts.email']));
+    }
+
+    /**
+     * The contacts that can be copied from View contact (FEAT-196): other live, not merged contacts that share a live
+     * company with this contact, same shape and cap as the company page.
+     *
+     * @return array<int, string>
+     */
+    private static function contactCcOptions(Contact $contact): array
+    {
+        $companyIds = $contact->companies()->pluck('companies.id');
+
+        return self::recipientOptions(Contact::query()
+            ->whereKeyNot($contact->getKey())
+            ->whereNull('merged_into_id')
+            ->whereNotNull('email')
+            ->whereHas('companies', fn (Builder $companies): Builder => $companies->whereIn('companies.id', $companyIds))
+            ->orderBy('name')
+            ->orderBy('id')
+            ->limit(self::MAX_COMPANY_RECIPIENTS)
+            ->get(['id', 'name', 'email']));
+    }
+
+    /**
+     * The contacts that can be copied from View deal (FEAT-196): the contacts of the deal's live company other than the
+     * deal's contact; none when the deal has no live company.
+     *
+     * @return array<int, string>
+     */
+    private static function dealCcOptions(Deal $deal): array
+    {
+        $company = $deal->company()->first();
+
+        if ($company === null) {
+            return [];
+        }
+
+        return Arr::except(self::companyRecipientOptions($company), [$deal->contact_id]);
+    }
+
+    /**
+     * The select options of the contacts whose address the app can mail: "name — address".
+     *
+     * @param  iterable<Contact>  $contacts
+     * @return array<int, string>
+     */
+    private static function recipientOptions(iterable $contacts): array
+    {
+        $options = [];
 
         foreach ($contacts as $contact) {
             if (ContactEmails::isSendableAddress($contact->email)) {

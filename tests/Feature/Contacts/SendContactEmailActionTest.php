@@ -111,7 +111,7 @@ it('shows the contact name and address in the modal', function () {
         ->getMountedAction();
 
     expect($action->getModalHeading())->toBe('Email Zoé Martin')
-        ->and($action->getModalDescription())->toBe('To zoe@client.test. Replies go to your email address.')
+        ->and($action->getModalDescription())->toBe('To zoe@client.test. Replies go to your email address. The email is logged on each contact.')
         ->and($action->getModalSubmitActionLabel())->toBe('Send');
 });
 
