@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\OrganizationRole;
 use App\Notifications\QueuedResetPassword;
 use App\Support\Auth\VerificationMails;
+use App\Support\Mail\ContactMailBody;
 use Database\Factories\UserFactory;
 use Filament\Auth\MultiFactor\App\Concerns\InteractsWithAppAuthentication;
 use Filament\Auth\MultiFactor\App\Concerns\InteractsWithAppAuthenticationRecovery;
@@ -15,6 +16,7 @@ use Filament\Models\Contracts\HasTenants;
 use Filament\Panel;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -32,6 +34,7 @@ use Illuminate\Support\Str;
  * @property Carbon|null $terms_accepted_at
  * @property string|null $terms_version
  * @property string|null $pending_email
+ * @property string|null $email_signature
  */
 class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, HasTenants, MustVerifyEmail
 {
@@ -87,6 +90,26 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             'onboarding_completed' => 'boolean',
             'task_reminder_mails' => 'boolean',
         ];
+    }
+
+    /**
+     * The email signature (FEAT-192): every write is sanitised with the contact-mail allow-list; an empty one is stored as null.
+     *
+     * @return Attribute<string|null, string|null>
+     */
+    protected function emailSignature(): Attribute
+    {
+        return Attribute::make(
+            set: function (?string $value): ?string {
+                if ($value === null) {
+                    return null;
+                }
+
+                $clean = ContactMailBody::sanitize($value);
+
+                return ContactMailBody::toText($clean) === '' ? null : $clean;
+            },
+        );
     }
 
     /**

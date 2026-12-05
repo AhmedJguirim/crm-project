@@ -15,6 +15,7 @@ use App\Services\Contacts\ContactEmails;
 use App\Support\Mail\ContactMailBody;
 use App\Support\Mail\ContactMailBodyRule;
 use App\Support\Mail\ContactMailLimits;
+use App\Support\Mail\EmailSignature;
 use App\Support\Mail\EmailSuppression;
 use App\Support\Mail\MergeFields;
 use App\Support\NotificationText;
@@ -162,7 +163,7 @@ final class SendContactEmailAction
                     'contact_id' => count($options) === 1 ? array_key_first($options) : null,
                     'cc_contact_ids' => [],
                     'subject' => '',
-                    'message' => '<p>Hello,</p><p></p><p>Kind regards,<br>'.e(auth()->user()->name).'</p>',
+                    'message' => '<p>Hello,</p><p></p>'.self::closing(),
                 ];
             })
             ->action(fn (array $data, Company $record) => self::sendForCompany($record->refresh(), $data));
@@ -660,7 +661,7 @@ final class SendContactEmailAction
                 $message = MergeFields::fill($template->body, $fieldValues, asHtml: true);
 
                 $set('subject', $subject);
-                $set('message', $message);
+                $set('message', EmailSignature::append($message, EmailSignature::of(auth()->user())));
 
                 $unfilled = MergeFields::knownIn($subject.' '.$message);
 
@@ -777,8 +778,23 @@ final class SendContactEmailAction
     {
         return [
             'subject' => '',
-            'message' => '<p>Hello '.e($contact->name).',</p><p></p><p>Kind regards,<br>'.e(auth()->user()->name).'</p>',
+            'message' => '<p>Hello '.e($contact->name).',</p><p></p>'.self::closing(),
         ];
+    }
+
+    /**
+     * The end of a prefilled message: the signed-in user's signature (FEAT-192) after "Kind regards,", or today's
+     * "Kind regards," with their name when they have none.
+     */
+    private static function closing(): string
+    {
+        $signature = EmailSignature::of(auth()->user());
+
+        if ($signature === null) {
+            return '<p>Kind regards,<br>'.e(auth()->user()->name).'</p>';
+        }
+
+        return '<p>Kind regards,</p>'.$signature;
     }
 
     private static function refuse(string $title, string $body): void

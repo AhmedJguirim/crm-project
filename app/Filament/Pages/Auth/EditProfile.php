@@ -4,10 +4,13 @@ namespace App\Filament\Pages\Auth;
 
 use App\Actions\Account\ChangePassword;
 use App\Actions\Account\DeleteUserAccount;
+use App\Filament\Support\GuardedRichEditor;
 use App\Models\User;
 use App\Support\Auth\EmailChanges;
 use App\Support\Auth\UniqueUserEmail;
+use App\Support\Mail\EmailSignature;
 use App\Support\NotificationText;
+use Closure;
 use DanHarrin\LivewireRateLimiting\Exceptions\TooManyRequestsException;
 use Filament\Actions\Action;
 use Filament\Auth\Pages\EditProfile as BaseEditProfile;
@@ -31,7 +34,7 @@ use LogicException;
 use SensitiveParameter;
 
 /**
- * The panel profile page: name, email (SEC-56 pending change), task reminder mails, password, the second factor and account deletion (SEC-27); an unverified user only gets the profile, notification and pending-change sections (FEAT-151).
+ * The panel profile page: name, email (SEC-56 pending change), task reminder mails, email signature (FEAT-192), password, the second factor and account deletion (SEC-27); an unverified user only gets the profile, notification, signature and pending-change sections (FEAT-151).
  */
 class EditProfile extends BaseEditProfile
 {
@@ -76,6 +79,26 @@ class EditProfile extends BaseEditProfile
                         ->label('Task reminder emails')
                         ->helperText('Due-tomorrow and overdue reminders, and the daily task digest, in every organization you belong to. Notifications in the app are not affected.'),
                 ]),
+            Section::make('Email signature')
+                ->description('Added to the end of the emails you write from a contact, deal or company page, in every organization you belong to. You can change it in each email before sending. Leave it empty for no signature.')
+                ->schema([
+                    GuardedRichEditor::make('email_signature')
+                        ->label('Signature')
+                        ->toolbarButtons([['bold', 'italic', 'underline', 'link'], ['undo', 'redo']])
+                        ->fileAttachments(false)
+                        ->linkProtocols(['http', 'https', 'mailto'])
+                        ->rule(fn (GuardedRichEditor $component): Closure => function (string $attribute, mixed $value, Closure $fail) use ($component): void {
+                            if ($value === null) {
+                                return;
+                            }
+
+                            $problem = EmailSignature::problem($component->getTipTapEditor()->setContent($value)->getHTML());
+
+                            if ($problem !== null) {
+                                $fail($problem);
+                            }
+                        }),
+                ]),
         ]);
     }
 
@@ -111,7 +134,7 @@ class EditProfile extends BaseEditProfile
         $newEmail = Str::lower(trim((string) $data['email']));
 
         if ($newEmail === Str::lower((string) $record->getAttribute('email'))) {
-            $record->forceFill(['name' => $data['name'], 'email' => $newEmail, 'task_reminder_mails' => (bool) $data['task_reminder_mails']])->save();
+            $record->forceFill(['name' => $data['name'], 'email' => $newEmail, 'task_reminder_mails' => (bool) $data['task_reminder_mails'], 'email_signature' => $data['email_signature'] ?? null])->save();
 
             return $record;
         }
@@ -122,7 +145,7 @@ class EditProfile extends BaseEditProfile
             throw ValidationException::withMessages(['data.email' => $refusal]);
         }
 
-        $record->forceFill(['name' => $data['name'], 'task_reminder_mails' => (bool) $data['task_reminder_mails']])->save();
+        $record->forceFill(['name' => $data['name'], 'task_reminder_mails' => (bool) $data['task_reminder_mails'], 'email_signature' => $data['email_signature'] ?? null])->save();
 
         $this->requestedEmail = $newEmail;
 
