@@ -4,6 +4,7 @@ namespace Database\Factories;
 
 use App\Enums\Currency;
 use App\Enums\InvoiceStatus;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\Organization;
@@ -43,6 +44,20 @@ class InvoiceFactory extends Factory
             'paid_at' => $paidAt,
             'notes' => fake()->optional(0.7)->sentence(),
         ];
+    }
+
+    /**
+     * An invoice billed to the company, without a contact person unless asked for one (created in the company's organization).
+     */
+    public function billedToCompany(Company $company, bool $withContact = false): static
+    {
+        return $this->state(fn (): array => [
+            'organization_id' => $company->organization_id,
+            'company_id' => $company->id,
+            'contact_id' => $withContact
+                ? Contact::factory()->state(['organization_id' => $company->organization_id])
+                : null,
+        ]);
     }
 
     /**

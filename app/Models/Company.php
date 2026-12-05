@@ -222,6 +222,14 @@ class Company extends Model
     }
 
     /**
+     * @return HasMany<Invoice, $this>
+     */
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class);
+    }
+
+    /**
      * @return HasMany<Deal, $this>
      */
     public function deals(): HasMany

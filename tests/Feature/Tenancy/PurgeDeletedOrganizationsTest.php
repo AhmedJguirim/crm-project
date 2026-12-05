@@ -1,6 +1,8 @@
 <?php
 
 use App\Enums\OrganizationRole;
+use App\Models\Company;
+use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\OutboundEmail;
 use App\Models\User;
@@ -73,6 +75,18 @@ it('purges it with every row, its logo and its files at exactly 30 days', functi
 
     expect($purged['level'])->toBe('warning')
         ->and($purged['context'])->toMatchArray(['deleted_organization_id' => $this->acme->id]);
+});
+
+it('purges an organization whose invoice is billed to a company only', function () {
+    $company = Company::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Globex SA']);
+    $invoice = Invoice::factory()->billedToCompany($company)->create();
+    $this->travelTo('2026-12-01 09:00:00');
+
+    $this->artisan('organizations:purge')->expectsOutputToContain('Purged 1 organization.')->assertSuccessful();
+
+    expect(Organization::withTrashed()->whereKey($this->acme->id)->exists())->toBeFalse()
+        ->and(DB::table('companies')->where('id', $company->id)->exists())->toBeFalse()
+        ->and(DB::table('invoices')->where('id', $invoice->id)->exists())->toBeFalse();
 });
 
 it('never purges a live organization, however old', function () {

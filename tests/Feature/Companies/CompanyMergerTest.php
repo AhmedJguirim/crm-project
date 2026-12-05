@@ -20,6 +20,7 @@ use App\Models\CompanyCustomField;
 use App\Models\CompanyType;
 use App\Models\Contact;
 use App\Models\Deal;
+use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\Segment;
 use App\Models\User;
@@ -242,6 +243,7 @@ describe('linked rows', function () {
         expect(($this->trashedLoser)()->merge_snapshot['moved'])->toEqual([
             'activities' => collect($activities)->map->getKey()->sort()->values()->all(),
             'deals' => collect($deals)->map->getKey()->sort()->values()->all(),
+            'invoices' => [],
         ]);
     });
 
@@ -367,6 +369,38 @@ describe('linked rows', function () {
         expect(Activity::where('company_id', $bigSurvivor->id)->count())->toBe(40)
             ->and($counts[1])->toBe($counts[0])
             ->and($counts[1])->toBeLessThan(30);
+    });
+
+    it('moves the loser\'s invoices to the survivor and snapshots their ids', function () {
+        $other = Company::factory()->create(['organization_id' => $this->org->id]);
+        $moved = Invoice::factory()->billedToCompany($this->loser)->create();
+        $withContact = Invoice::factory()->billedToCompany($this->loser, true)->create();
+        $own = Invoice::factory()->billedToCompany($this->survivor)->create();
+        $bystander = Invoice::factory()->billedToCompany($other)->create();
+        $contactOnly = Invoice::factory()->create(['organization_id' => $this->org->id]);
+        Queue::fake();
+
+        ($this->merge)();
+
+        expect($moved->fresh()->company_id)->toBe($this->survivor->id)
+            ->and($withContact->fresh()->company_id)->toBe($this->survivor->id)
+            ->and($withContact->fresh()->contact_id)->not->toBeNull()
+            ->and($own->fresh()->company_id)->toBe($this->survivor->id)
+            ->and($bystander->fresh()->company_id)->toBe($other->id)
+            ->and($contactOnly->fresh()->company_id)->toBeNull()
+            ->and(($this->trashedLoser)()->merge_snapshot['moved']['invoices'])->toBe(collect([$moved->id, $withContact->id])->sort()->values()->all());
+        Queue::assertNothingPushed();
+    });
+
+    it('never moves an invoice of another organization that points at the loser', function () {
+        $globex = Organization::factory()->create();
+        $foreign = Invoice::factory()->billedToCompany(Company::factory()->create(['organization_id' => $globex->id]))->create();
+        DB::table('invoices')->where('id', $foreign->id)->update(['company_id' => $this->loser->id]);
+
+        ($this->merge)();
+
+        expect($foreign->fresh()->company_id)->toBe($this->loser->id)
+            ->and(($this->trashedLoser)()->merge_snapshot['moved']['invoices'])->toBe([]);
     });
 
     it('moves updated_at with the bulk update', function () {
@@ -690,7 +724,7 @@ describe('the loser', function () {
                     'address' => ['street' => '1 Main St', 'city' => 'Paris', 'zip' => '75001', 'country' => 'France'],
                     'custom_field_values' => [],
                 ],
-                'moved' => ['activities' => [$activity->id], 'deals' => [$deal->id]],
+                'moved' => ['activities' => [$activity->id], 'deals' => [$deal->id], 'invoices' => []],
                 'added_to_survivor' => ['contacts' => [$bob->id]],
                 'removed_address_ids' => [$this->lyonAddress->id],
             ]);

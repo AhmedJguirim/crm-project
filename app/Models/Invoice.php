@@ -29,6 +29,7 @@ class Invoice extends Model
     protected $fillable = [
         'organization_id',
         'contact_id',
+        'company_id',
         'deal_id',
         'invoice_number',
         'amount',
@@ -71,6 +72,16 @@ class Invoice extends Model
     public function contact(): BelongsTo
     {
         return $this->belongsTo(Contact::class)->withTrashed();
+    }
+
+    /**
+     * The company the invoice is billed to, including a company deleted since, so the invoice still shows who it was for.
+     *
+     * @return BelongsTo<Company, $this>
+     */
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class)->withTrashed();
     }
 
     /**

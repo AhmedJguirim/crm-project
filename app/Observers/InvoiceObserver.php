@@ -4,10 +4,12 @@ namespace App\Observers;
 
 use App\Enums\Currency;
 use App\Enums\InvoiceStatus;
+use App\Models\Company;
 use App\Models\Invoice;
 use App\Models\Organization;
 use App\Support\LocalTime;
 use App\Support\Tenancy\TenantContext;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Auth;
 use LogicException;
 
@@ -17,10 +19,12 @@ class InvoiceObserver
      * Keeps status, amount paid and paid date consistent on every save: a Paid invoice is fully paid, Paid and Partial invoices carry a paid date (today in the organization timezone when empty), any other status has none. It also applies the exchange rate rules.
      *
      * @throws LogicException When the currency or rate of an issued invoice changes, or a foreign-currency invoice is issued without a rate.
+     * @throws ModelNotFoundException When the company belongs to another organization.
      */
     public function saving(Invoice $invoice): void
     {
         $this->resolveOrganization($invoice);
+        $this->ensureCompanyOfOrganization($invoice);
         $this->applyExchangeRateRules($invoice);
 
         $invoice->amount_paid ??= 0;
@@ -57,7 +61,7 @@ class InvoiceObserver
     }
 
     /**
-     * Takes the organization from the tenant context, then from the contact, when the invoice has none.
+     * Takes the organization from the tenant context, then from the contact, then from the company (read outside the tenant scope, which is empty without a tenant), when the invoice has none.
      */
     private function resolveOrganization(Invoice $invoice): void
     {
@@ -68,6 +72,24 @@ class InvoiceObserver
         if (! $invoice->organization_id && $invoice->contact) {
             $invoice->organization_id = $invoice->contact->organization_id;
         }
+
+        if (! $invoice->organization_id && $invoice->company_id) {
+            $invoice->organization_id = Company::withTrashed()->withoutGlobalScope('organization')->whereKey($invoice->company_id)->value('organization_id');
+        }
+    }
+
+    /**
+     * A new or changed company must belong to the invoice's organization (a deleted one is still accepted: a kept company stays on its invoice).
+     *
+     * @throws ModelNotFoundException
+     */
+    private function ensureCompanyOfOrganization(Invoice $invoice): void
+    {
+        if (! $invoice->organization_id || ! $invoice->company_id || ! $invoice->isDirty('company_id')) {
+            return;
+        }
+
+        Company::withTrashed()->forOrganization($invoice->organization_id)->findOrFail($invoice->company_id);
     }
 
     /**
