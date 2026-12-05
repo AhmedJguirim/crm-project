@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Invoices\Schemas;
 
 use App\Enums\Currency;
 use App\Enums\InvoicePaymentKind;
+use App\Enums\InvoiceStatus;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
 use App\Models\InvoicePayment;
@@ -35,6 +36,16 @@ class InvoiceInfolist
                             ->label('Bill to')
                             ->state(fn (Invoice $record): ?string => $record->companyLabel())
                             ->placeholder('—'),
+
+                        TextEntry::make('billing_address')
+                            ->label('Billing address')
+                            ->state(fn (Invoice $record): array => $record->billingAddressLines())
+                            ->listWithLineBreaks()
+                            ->placeholder('No address')
+                            ->helperText(fn (Invoice $record): string => $record->status === InvoiceStatus::Draft
+                                ? 'Read from the company until the invoice is issued.'
+                                : 'Saved when the invoice was issued.')
+                            ->visible(fn (Invoice $record): bool => $record->company_id !== null),
 
                         TextEntry::make('contact.name')
                             ->label('Contact')

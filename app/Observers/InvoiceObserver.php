@@ -4,6 +4,7 @@ namespace App\Observers;
 
 use App\Enums\Currency;
 use App\Enums\InvoiceStatus;
+use App\Models\Address;
 use App\Models\Company;
 use App\Models\Invoice;
 use App\Models\Organization;
@@ -16,7 +17,7 @@ use LogicException;
 class InvoiceObserver
 {
     /**
-     * Keeps status, amount paid and paid date consistent on every save: a Paid invoice is fully paid, Paid and Partial invoices carry a paid date (today in the organization timezone when empty), any other status has none. It also applies the exchange rate rules.
+     * Keeps status, amount paid and paid date consistent on every save: a Paid invoice is fully paid, Paid and Partial invoices carry a paid date (today in the organization timezone when empty), any other status has none. It applies the exchange rate rules and, when the invoice leaves Draft, copies the billed company's address onto it.
      *
      * @throws LogicException When the currency or rate of an issued invoice changes, or a foreign-currency invoice is issued without a rate.
      * @throws ModelNotFoundException When the company belongs to another organization.
@@ -25,6 +26,7 @@ class InvoiceObserver
     {
         $this->resolveOrganization($invoice);
         $this->ensureCompanyOfOrganization($invoice);
+        $this->snapshotBillingAddress($invoice);
         $this->applyExchangeRateRules($invoice);
 
         $invoice->amount_paid ??= 0;
@@ -90,6 +92,31 @@ class InvoiceObserver
         }
 
         Company::withTrashed()->forOrganization($invoice->organization_id)->findOrFail($invoice->company_id);
+    }
+
+    /**
+     * When the invoice leaves Draft (new and not Draft, or Draft before and not now), copies the street, ZIP, city and country of the billed company's address onto it, or nulls them without a company or an address. Both reads go outside the tenant scope with an explicit organization filter; a deleted company is still read, a deleted address counts as none. Any other save leaves the copy alone.
+     */
+    private function snapshotBillingAddress(Invoice $invoice): void
+    {
+        $status = $invoice->status ?? InvoiceStatus::Draft;
+        $leavesDraft = $status !== InvoiceStatus::Draft
+            && (! $invoice->exists || $invoice->getOriginal('status') === InvoiceStatus::Draft);
+
+        if (! $leavesDraft) {
+            return;
+        }
+
+        $address = null;
+
+        if ($invoice->company_id && $invoice->organization_id) {
+            $addressId = Company::withTrashed()->forOrganization($invoice->organization_id)->whereKey($invoice->company_id)->value('address_id');
+            $address = $addressId ? Address::forOrganization($invoice->organization_id)->find($addressId) : null;
+        }
+
+        foreach (['street', 'zip', 'city', 'country'] as $part) {
+            $invoice->{'billing_'.$part} = filled($address?->{$part}) ? $address->{$part} : null;
+        }
     }
 
     /**

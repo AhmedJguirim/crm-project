@@ -17,7 +17,7 @@ final class InvoicePdf
      */
     public static function make(Invoice $invoice): PDF
     {
-        $invoice->load(['contact', 'company', 'deal.pipelineStage', 'organization', 'lines']);
+        $invoice->load(['contact', 'company.address', 'deal.pipelineStage', 'organization', 'lines']);
 
         return PdfFactory::loadView('pdf.invoice', [
             'invoice' => $invoice,

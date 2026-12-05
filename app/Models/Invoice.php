@@ -85,6 +85,37 @@ class Invoice extends Model
     }
 
     /**
+     * The filled lines of the billed company's address, in print order: street, "zip city", country. A Draft reads the company's current address, any other status the copy made when the invoice left Draft. Empty without a company.
+     *
+     * @return list<string>
+     */
+    public function billingAddressLines(): array
+    {
+        if ($this->company_id === null) {
+            return [];
+        }
+
+        if (($this->status ?? InvoiceStatus::Draft) === InvoiceStatus::Draft) {
+            $address = $this->company?->address;
+            $street = $address?->street;
+            $zip = $address?->zip;
+            $city = $address?->city;
+            $country = $address?->country;
+        } else {
+            $street = $this->billing_street;
+            $zip = $this->billing_zip;
+            $city = $this->billing_city;
+            $country = $this->billing_country;
+        }
+
+        return array_values(array_filter([
+            filled($street) ? $street : null,
+            trim(($zip ?? '').' '.($city ?? '')),
+            filled($country) ? $country : null,
+        ], fn (?string $line): bool => filled($line)));
+    }
+
+    /**
      * The name of the company billed for screens, followed by " (deleted)" when the company was deleted (null without a company).
      */
     public function companyLabel(): ?string

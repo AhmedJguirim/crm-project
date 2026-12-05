@@ -283,6 +283,9 @@
                 <div class="info-value">
                     @if ($invoice->company)
                         <strong>{{ $invoice->company->name }}</strong><br>
+                        @foreach ($invoice->billingAddressLines() as $line)
+                            {{ $line }}<br>
+                        @endforeach
                         @if ($invoice->contact)
                             Attn: {{ $invoice->contact->name }}<br>
                             @if ($invoice->contact->email)

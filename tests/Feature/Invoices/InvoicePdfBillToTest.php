@@ -2,6 +2,7 @@
 
 use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
+use App\Models\Address;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Invoice;
@@ -90,4 +91,60 @@ test('the PDF of a company-only invoice downloads', function () {
     $this->get(route('invoices.pdf', $invoice))
         ->assertOk()
         ->assertHeader('content-type', 'application/pdf');
+});
+
+describe('the copied billing address (FEAT-204)', function () {
+    beforeEach(function () {
+        $this->address = Address::factory()->create([
+            'organization_id' => $this->acme->id,
+            'street' => '12 Rue de Marseille',
+            'zip' => '1000',
+            'city' => 'Tunis',
+            'country' => 'Tunisia',
+        ]);
+        $this->globex->update(['address_id' => $this->address->id]);
+
+        $this->issued = function (): Invoice {
+            $invoice = Invoice::factory()->create([
+                'organization_id' => $this->acme->id,
+                'company_id' => $this->globex->id,
+                'contact_id' => $this->contact->id,
+                'invoice_number' => 'INV-2026-002',
+                'amount' => 1200,
+                'status' => InvoiceStatus::Draft,
+            ]);
+            $invoice->update(['status' => InvoiceStatus::Sent]);
+
+            return Invoice::query()->findOrFail($invoice->id);
+        };
+    });
+
+    test('an issued company invoice prints the copied address between the name and Attn', function () {
+        $html = billToPdfHtml(($this->issued)());
+
+        $positions = array_map(fn (string $needle): int|false => strpos($html, $needle), [
+            '<strong>Globex SA</strong><br>',
+            '12 Rue de Marseille<br>',
+            '1000 Tunis<br>',
+            'Tunisia<br>',
+            'Attn: Zoé Martin',
+        ]);
+
+        expect($positions)->each->not->toBeFalse()
+            ->and($positions)->toBe(collect($positions)->sort()->values()->all());
+    });
+
+    test('a company street containing markup is printed escaped', function () {
+        $this->address->update(['street' => '<b>Bold</b> & Co']);
+
+        $html = billToPdfHtml(($this->issued)());
+
+        expect($html)->toContain('&lt;b&gt;Bold&lt;/b&gt; &amp; Co')->not->toContain('<b>Bold</b>');
+    });
+
+    test('the PDF downloads with the address', function () {
+        $this->get(route('invoices.pdf', ($this->issued)()))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+    });
 });
