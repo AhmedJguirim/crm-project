@@ -141,3 +141,45 @@ test('inline company type names must be unique in the organization', function ()
         ->callAction(TestAction::make('createOption')->schemaComponent('company_type_id'), data: ['name' => 'Enterprise'])
         ->assertHasActionErrors(['name' => 'unique']);
 });
+
+test('a billing email is saved trimmed and in lowercase', function () {
+    Livewire::test(CreateCompany::class)
+        ->fillForm(['name' => 'Globex', 'billing_email' => '  Billing@Globex.FR '])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(Company::query()->where('name', 'Globex')->sole()->billing_email)->toBe('billing@globex.fr');
+});
+
+test('a blank billing email is stored as null', function () {
+    Livewire::test(CreateCompany::class)
+        ->fillForm(['name' => 'Initech', 'billing_email' => ''])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(Company::query()->where('name', 'Initech')->sole()->billing_email)->toBeNull();
+});
+
+test('an invalid billing email is refused and nothing is created', function (string $value) {
+    Livewire::test(CreateCompany::class)
+        ->fillForm(['name' => 'Globex', 'billing_email' => $value])
+        ->call('create')
+        ->assertHasFormErrors(['billing_email']);
+
+    expect(Company::query()->where('name', 'Globex')->exists())->toBeFalse();
+})->with([
+    'not an email' => 'not-an-email',
+    'two addresses' => 'a@b.test c@d.test',
+    'a comma list' => 'a@b.test,c@d.test',
+    'a quoted local part with a space' => '"a b"@c.test',
+    'longer than 254' => str_repeat('a', 250).'@b.test',
+]);
+
+test('the billing email column holds 254 characters', function () {
+    $email = str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('c', 63).'.'.str_repeat('d', 56).'.test';
+    expect(strlen($email))->toBe(254);
+
+    $company = Company::factory()->create(['organization_id' => $this->org->id, 'billing_email' => $email]);
+
+    expect($company->fresh()->billing_email)->toBe($email);
+});

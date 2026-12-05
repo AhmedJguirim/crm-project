@@ -62,7 +62,7 @@ class CompanyMerger
      */
     public const MAX_CONTACT_RESYNCS = 200;
 
-    private const FIELDS = ['name', 'website', 'phone', 'industry', 'employees', 'annual_revenue', 'notes', 'owner_id', 'company_type_id', 'address_id'];
+    private const FIELDS = ['name', 'website', 'phone', 'billing_email', 'industry', 'employees', 'annual_revenue', 'notes', 'owner_id', 'company_type_id', 'address_id'];
 
     /**
      * @param  array<string, MergeSide>  $choices  Field (or `custom.<key>`) to the side its value comes from.
@@ -371,6 +371,7 @@ class CompanyMerger
             'name' => $company->name,
             'website' => $company->website,
             'phone' => $company->phone,
+            'billing_email' => $company->billing_email,
             'industry' => $company->industry?->value,
             'employees' => $company->employees,
             'annual_revenue' => $company->annual_revenue,

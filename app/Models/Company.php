@@ -45,12 +45,26 @@ class Company extends Model
         'name',
         'website',
         'phone',
+        'billing_email',
         'employees',
         'annual_revenue',
         'notes',
         'owner_id',
         'custom_field_values',
     ];
+
+    /**
+     * The billing email is optional; a blank one is stored as null. Others are stored trimmed and in lowercase, like a
+     * contact's email.
+     *
+     * @return Attribute<string|null, string|null>
+     */
+    protected function billingEmail(): Attribute
+    {
+        return Attribute::make(
+            set: fn (?string $value): ?string => blank($value) ? null : mb_strtolower(trim($value)),
+        );
+    }
 
     protected function casts(): array
     {

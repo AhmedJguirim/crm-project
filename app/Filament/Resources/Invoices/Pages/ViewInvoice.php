@@ -71,7 +71,8 @@ class ViewInvoice extends ViewRecord
                 ->visible(fn (): bool => $this->getRecord()->status !== InvoiceStatus::Cancelled)
                 ->modalHeading(fn (): string => 'Send invoice '.$this->getRecord()->invoice_number)
                 ->modalDescription(fn (): string => 'The PDF of the invoice is attached. Replies go to your email address.'
-                    .($this->sendsDraftInForeignCurrency() ? ' The exchange rate is frozen once the invoice is sent.' : ''))
+                    .($this->sendsDraftInForeignCurrency() ? ' The exchange rate is frozen once the invoice is sent.' : '')
+                    .($this->missesBillingEmail() ? ' Add a billing email on the company to fill in the To field next time.' : ''))
                 ->modalSubmitActionLabel('Send')
                 ->schema(fn (): array => [
                     TextInput::make('recipient')
@@ -134,6 +135,18 @@ class ViewInvoice extends ViewRecord
     }
 
     /**
+     * Whether the invoice bills a company but neither its contact nor the company has an email to prefill "To" with.
+     */
+    private function missesBillingEmail(): bool
+    {
+        $invoice = $this->getRecord();
+
+        return $invoice->company !== null
+            && blank($invoice->contact?->email)
+            && blank($invoice->company->billing_email);
+    }
+
+    /**
      * The prefill of the Send modal (a wording the user can change; nothing of it is stored).
      *
      * @return array<string, string|null>
@@ -144,7 +157,7 @@ class ViewInvoice extends ViewRecord
         $contactName = $invoice->contact?->name;
 
         return [
-            'recipient' => $invoice->contact?->email,
+            'recipient' => $invoice->contact?->email ?? $invoice->company?->billing_email,
             'subject' => "Invoice {$invoice->invoice_number} from {$invoice->organization->name}",
             'message' => ($contactName !== null ? "Hello {$contactName}," : 'Hello,')
                 ."\n\nPlease find attached invoice {$invoice->invoice_number}.\n\nKind regards,\n".auth()->user()->name,

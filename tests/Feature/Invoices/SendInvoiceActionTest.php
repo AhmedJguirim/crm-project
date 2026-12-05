@@ -8,6 +8,7 @@ use App\Enums\OutboundEmailKind;
 use App\Enums\OutboundEmailStatus;
 use App\Filament\Resources\Invoices\Pages\ViewInvoice;
 use App\Models\Activity;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
@@ -155,6 +156,115 @@ describe('sending', function () {
         ($this->as)($this->olga);
 
         ($this->page)($invoice)->mountAction('sendInvoice')->assertActionDataSet(['recipient' => null]);
+    });
+
+    it('prefills the company billing email for a company-only invoice and sends to it', function () {
+        $globex = Company::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Globex', 'billing_email' => 'billing@globex.fr']);
+        $invoice = ($this->makeInvoice)(InvoiceStatus::Draft, ['company_id' => $globex->id, 'contact_id' => null]);
+        ($this->as)($this->carl);
+
+        $page = ($this->page)($invoice)
+            ->mountAction('sendInvoice')
+            ->assertActionDataSet([
+                'recipient' => 'billing@globex.fr',
+                'subject' => 'Invoice INV-2026-001 from Acme Studio',
+                'message' => "Hello,\n\nPlease find attached invoice INV-2026-001.\n\nKind regards,\nCarl",
+            ]);
+
+        expect($page->instance()->getMountedAction()->getModalDescription())->toBe('The PDF of the invoice is attached. Replies go to your email address.');
+
+        $page->callMountedAction()
+            ->assertHasNoActionErrors()
+            ->assertNotified(Notification::make()->success()->title('Invoice sent')->body('It is on its way to billing@globex.fr.'));
+
+        $ledger = OutboundEmail::forOrganization($this->acme->id)->sole();
+        $activity = Activity::forOrganization($this->acme->id)->sole();
+
+        expect($ledger->recipient_email)->toBe('billing@globex.fr')
+            ->and($ledger->contact_id)->toBeNull()
+            ->and($activity->company_id)->toBe($globex->id)
+            ->and($activity->contact_id)->toBeNull()
+            ->and($invoice->fresh()->status)->toBe(InvoiceStatus::Sent);
+    });
+
+    it('keeps the contact email over the company billing email', function () {
+        $globex = Company::factory()->create(['organization_id' => $this->acme->id, 'billing_email' => 'billing@globex.fr']);
+        $invoice = ($this->makeInvoice)(InvoiceStatus::Draft, ['company_id' => $globex->id]);
+        ($this->as)($this->carl);
+
+        ($this->page)($invoice)->mountAction('sendInvoice')->assertActionDataSet(['recipient' => 'zoe@client.test']);
+    });
+
+    it('falls back to the billing email when the contact has no email', function () {
+        $globex = Company::factory()->create(['organization_id' => $this->acme->id, 'billing_email' => 'billing@globex.fr']);
+        $noEmail = Contact::factory()->create(['organization_id' => $this->acme->id, 'email' => null]);
+        $invoice = ($this->makeInvoice)(InvoiceStatus::Draft, ['company_id' => $globex->id, 'contact_id' => $noEmail->id]);
+        ($this->as)($this->carl);
+
+        $page = ($this->page)($invoice)->mountAction('sendInvoice')->assertActionDataSet(['recipient' => 'billing@globex.fr']);
+
+        expect($page->instance()->getMountedAction()->getModalDescription())->toBe('The PDF of the invoice is attached. Replies go to your email address.');
+    });
+
+    it('still gives the billing email of a deleted billed company', function () {
+        $globex = Company::factory()->create(['organization_id' => $this->acme->id, 'billing_email' => 'billing@globex.fr']);
+        $invoice = ($this->makeInvoice)(InvoiceStatus::Draft, ['company_id' => $globex->id, 'contact_id' => null]);
+        $globex->delete();
+        ($this->as)($this->carl);
+
+        ($this->page)($invoice)->mountAction('sendInvoice')->assertActionDataSet(['recipient' => 'billing@globex.fr']);
+    });
+
+    it('leaves To empty and says where to add a billing email when a billed company has none', function (bool $withContactWithoutEmail) {
+        $initech = Company::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Initech', 'billing_email' => null]);
+        $contactId = $withContactWithoutEmail ? Contact::factory()->create(['organization_id' => $this->acme->id, 'email' => null])->id : null;
+        $invoice = ($this->makeInvoice)(InvoiceStatus::Draft, ['company_id' => $initech->id, 'contact_id' => $contactId]);
+        ($this->as)($this->carl);
+        $before = ($this->snapshot)($invoice);
+
+        $page = ($this->page)($invoice)->mountAction('sendInvoice')->assertActionDataSet(['recipient' => null]);
+
+        expect($page->instance()->getMountedAction()->getModalDescription())
+            ->toBe('The PDF of the invoice is attached. Replies go to your email address. Add a billing email on the company to fill in the To field next time.');
+
+        $page->setActionData(['recipient' => null] + sendInvoiceData())
+            ->callMountedAction()
+            ->assertHasActionErrors(['recipient' => 'required']);
+
+        expect(($this->snapshot)($invoice))->toEqual($before);
+    })->with([
+        'no contact' => false,
+        'a contact without email' => true,
+    ]);
+
+    it('puts the hint after the exchange-rate sentence for a foreign-currency draft', function () {
+        $initech = Company::factory()->create(['organization_id' => $this->acme->id, 'billing_email' => null]);
+        $invoice = ($this->makeInvoice)(InvoiceStatus::Draft, ['company_id' => $initech->id, 'contact_id' => null, 'currency' => Currency::Eur, 'exchange_rate' => null]);
+        ($this->as)($this->carl);
+
+        $page = ($this->page)($invoice)->mountAction('sendInvoice');
+
+        expect($page->instance()->getMountedAction()->getModalDescription())
+            ->toBe('The PDF of the invoice is attached. Replies go to your email address. The exchange rate is frozen once the invoice is sent. Add a billing email on the company to fill in the To field next time.');
+    });
+
+    it('has no hint when the contact has an email, even if the company has no billing email', function () {
+        $initech = Company::factory()->create(['organization_id' => $this->acme->id, 'billing_email' => null]);
+        $invoice = ($this->makeInvoice)(InvoiceStatus::Draft, ['company_id' => $initech->id]);
+        ($this->as)($this->carl);
+
+        $page = ($this->page)($invoice)->mountAction('sendInvoice')->assertActionDataSet(['recipient' => 'zoe@client.test']);
+
+        expect($page->instance()->getMountedAction()->getModalDescription())->toBe('The PDF of the invoice is attached. Replies go to your email address.');
+    });
+
+    it('has no hint for a contact-only invoice', function () {
+        $invoice = ($this->makeInvoice)(InvoiceStatus::Draft, ['contact_id' => Contact::factory()->create(['organization_id' => $this->acme->id, 'email' => null])->id]);
+        ($this->as)($this->carl);
+
+        $page = ($this->page)($invoice)->mountAction('sendInvoice');
+
+        expect($page->instance()->getMountedAction()->getModalDescription())->toBe('The PDF of the invoice is attached. Replies go to your email address.');
     });
 
     it('puts the invoice deal on the activity and no company', function () {

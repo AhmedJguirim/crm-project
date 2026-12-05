@@ -142,3 +142,38 @@ test('cannot open a company from another organization', function () {
 
     $this->get(CompanyResource::getUrl('edit', ['record' => $foreign->id]))->assertNotFound();
 });
+
+test('a member changes and clears the billing email', function () {
+    $this->company->update(['billing_email' => 'billing@globex.fr']);
+
+    Livewire::test(EditCompany::class, ['record' => $this->company->id])
+        ->assertFormSet(['billing_email' => 'billing@globex.fr'])
+        ->fillForm(['billing_email' => 'accounts@globex.fr'])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($this->company->fresh()->billing_email)->toBe('accounts@globex.fr');
+
+    Livewire::test(EditCompany::class, ['record' => $this->company->id])
+        ->fillForm(['billing_email' => ''])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($this->company->fresh()->billing_email)->toBeNull();
+});
+
+test('a member forging a billing email with a header break', function (string $value) {
+    $this->company->update(['billing_email' => 'billing@globex.fr']);
+
+    Livewire::test(EditCompany::class, ['record' => $this->company->id])
+        ->fillForm(['billing_email' => $value])
+        ->call('save')
+        ->assertHasFormErrors(['billing_email']);
+
+    expect($this->company->fresh()->billing_email)->toBe('billing@globex.fr');
+})->with([
+    'crlf bcc' => "a@b.test\r\nBcc: x@evil.test",
+    'two addresses' => 'a@b.test, c@d.test',
+    'angle brackets' => 'Evil <a@b.test>',
+    'a quoted local part with a space' => '"a b"@c.test',
+]);

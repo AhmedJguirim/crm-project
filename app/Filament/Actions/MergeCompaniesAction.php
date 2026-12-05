@@ -61,6 +61,7 @@ class MergeCompaniesAction
         'name' => 'Name',
         'website' => 'Website',
         'phone' => 'Phone',
+        'billing_email' => 'Billing email',
         'industry' => 'Industry',
         'employees' => 'Employees',
         'annual_revenue' => 'Annual revenue',

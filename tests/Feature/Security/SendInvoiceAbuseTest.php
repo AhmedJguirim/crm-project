@@ -7,6 +7,7 @@ use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Filament\Resources\Invoices\Pages\ViewInvoice;
 use App\Mail\InvoiceMail;
 use App\Models\Activity;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
@@ -152,6 +153,25 @@ it('refuses a recipient or subject carrying a header injection', function (strin
     'subject Bcc' => ['subject', "Invoice\r\nBcc: eve@evil.test", 'The subject must be one line.'],
     'subject newline' => ['subject', "Invoice\nBcc: eve@evil.test", 'The subject must be one line.'],
 ]);
+
+it('refuses a billing email that belongs to a "Do not email" contact', function () {
+    Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Paul Roux', 'email' => 'paul@globex.fr', 'do_not_email' => true]);
+    $globex = Company::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Globex', 'billing_email' => 'paul@globex.fr']);
+    $invoice = ($this->makeInvoice)();
+    $invoice->forceFill(['company_id' => $globex->id, 'contact_id' => null])->save();
+    ($this->as)($this->olga);
+
+    Livewire::test(ViewInvoice::class, ['record' => $invoice->id])
+        ->mountAction('sendInvoice')
+        ->assertActionDataSet(['recipient' => 'paul@globex.fr'])
+        ->setActionData(abuseData('paul@globex.fr'))
+        ->callMountedAction()
+        ->assertNotified(Notification::make()->danger()->title('Invoice not sent')->body('paul@globex.fr is marked "Do not email" on the contact Paul Roux.'));
+
+    ($this->nothingWritten)($invoice);
+    expect((int) RateLimiter::attempts('invoice-mails:organization:'.$this->acme->id))->toBe(0)
+        ->and((int) RateLimiter::attempts('invoice-mails:user:'.$this->olga->id))->toBe(0);
+});
 
 it('logs a refusal without the address, subject or message', function (string $reason, Closure $setup) {
     $invoice = ($this->makeInvoice)();

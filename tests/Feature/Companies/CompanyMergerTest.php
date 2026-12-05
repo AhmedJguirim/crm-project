@@ -136,6 +136,7 @@ beforeEach(function () {
         'name' => 'Globex',
         'website' => 'globex.com',
         'phone' => null,
+        'billing_email' => null,
         'industry' => null,
         'employees' => 50,
         'annual_revenue' => null,
@@ -149,6 +150,7 @@ beforeEach(function () {
         'name' => 'Globex SARL',
         'website' => 'https://www.globex.fr',
         'phone' => '+33 1 23 45 67 89',
+        'billing_email' => 'billing@globex.fr',
         'industry' => CompanyIndustry::Software,
         'employees' => 0,
         'annual_revenue' => '1200000.00',
@@ -531,6 +533,28 @@ describe('values', function () {
             ->and($result->address_id)->toBe($this->parisAddress->id);
     });
 
+    it('fills a blank survivor billing email with the loser one and keeps it in the snapshot', function () {
+        $result = ($this->merge)();
+
+        $snapshot = ($this->trashedLoser)()->merge_snapshot;
+
+        expect($result->billing_email)->toBe('billing@globex.fr')
+            ->and($snapshot['loser']['billing_email'])->toBe('billing@globex.fr')
+            ->and($snapshot['survivor_before']['billing_email'])->toBeNull();
+    });
+
+    it('keeps the survivor billing email when both are set, unless the loser one is chosen', function () {
+        $this->survivor->forceFill(['billing_email' => 'ap@globex.com'])->save();
+
+        expect(($this->merge)()->billing_email)->toBe('ap@globex.com');
+    });
+
+    it('takes the loser billing email when it is chosen', function () {
+        $this->survivor->forceFill(['billing_email' => 'ap@globex.com'])->save();
+
+        expect(($this->merge)(['billing_email' => MergeSide::Loser])->billing_email)->toBe('billing@globex.fr');
+    });
+
     it('keeps an employees count of 0 and a revenue of 0.00 on the survivor (not blank)', function () {
         $this->survivor->forceFill(['employees' => 0, 'annual_revenue' => '0.00'])->save();
         $this->loser->forceFill(['employees' => 12, 'annual_revenue' => '99.00'])->save();
@@ -700,6 +724,7 @@ describe('the loser', function () {
                     'name' => 'Globex SARL',
                     'website' => 'https://www.globex.fr',
                     'phone' => '+33 1 23 45 67 89',
+                    'billing_email' => 'billing@globex.fr',
                     'industry' => 'software',
                     'employees' => 0,
                     'annual_revenue' => '1200000.00',
@@ -714,6 +739,7 @@ describe('the loser', function () {
                     'name' => 'Globex',
                     'website' => 'globex.com',
                     'phone' => null,
+                    'billing_email' => null,
                     'industry' => null,
                     'employees' => 50,
                     'annual_revenue' => null,
