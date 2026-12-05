@@ -392,7 +392,7 @@ test('a csv with binary data is refused at upload, before the import sees it, an
         ->mountAction('importContacts')
         ->set('mountedActions.0.data.file', UploadedFile::fake()->createWithContent('nul.csv', "name,email\nAnn Lee,ann\0@x.test\n")->mimeType('application/octet-stream'));
 
-    expect($page->errors()->get('mountedActions.0.data.file'))->toBe(['This file type is not accepted. Upload a CSV or Excel (.xlsx) file, or an image.']);
+    expect($page->errors()->get('mountedActions.0.data.file'))->toBe(['This file type is not accepted. Check the accepted types under the field.']);
     Queue::assertNotPushed(ProcessContactImportJob::class);
 });
 
@@ -417,14 +417,15 @@ test('a normal csv, an Excel-typed csv and an xlsx are still accepted', function
     Queue::assertPushed(ProcessContactImportJob::class, 3);
 });
 
-test('a pdf is refused at upload with the file type message', function () {
+test('a pdf is refused by the import field with the import sentence, nothing queued', function () {
     Storage::fake('local');
     Queue::fake();
 
     $page = Livewire::test(ListContacts::class)
         ->mountAction('importContacts')
-        ->set('mountedActions.0.data.file', UploadedFile::fake()->create('c.pdf', 10, 'application/pdf'));
+        ->set('mountedActions.0.data.file', UploadedFile::fake()->create('c.pdf', 10, 'application/pdf'))
+        ->callMountedAction();
 
-    expect($page->errors()->get('mountedActions.0.data.file'))->toBe(['This file type is not accepted. Upload a CSV or Excel (.xlsx) file, or an image.']);
+    expect($page->errors()->get('mountedActions.0.data.file'))->toBe(['Upload a CSV or an Excel (.xlsx) file.']);
     Queue::assertNotPushed(ProcessContactImportJob::class);
 });

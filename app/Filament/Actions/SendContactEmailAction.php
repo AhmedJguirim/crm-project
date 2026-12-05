@@ -12,6 +12,7 @@ use App\Models\EmailTemplate;
 use App\Models\Organization;
 use App\Models\User;
 use App\Services\Contacts\ContactEmails;
+use App\Support\Mail\ContactMailAttachments;
 use App\Support\Mail\ContactMailBody;
 use App\Support\Mail\ContactMailBodyRule;
 use App\Support\Mail\ContactMailLimits;
@@ -23,6 +24,7 @@ use App\Support\Security\SecurityLog;
 use App\Support\Tenancy\CurrentOrganization;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
@@ -38,7 +40,9 @@ use Throwable;
  * The Send email action shared by View contact (FEAT-176), View deal (FEAT-189) and Edit company (FEAT-194): a
  * rich-text mail (sanitised on the server, FEAT-190) queued to a contact's own address, with up to `MAX_CC` other contacts copied (FEAT-195 on the
  * company page, FEAT-196 on View contact and View deal: contacts sharing a company with the contact, or contacts of
- * the deal's company). The recipients are never taken from the form data.
+ * the deal's company). The recipients are never taken from the form data. Up to `ContactMailAttachments::MAX_FILES`
+ * files can be attached (FEAT-193): the field keeps them as temporary uploads, and `send()` checks them again on the
+ * server before anything is written or counted.
  */
 final class SendContactEmailAction
 {
@@ -271,6 +275,15 @@ final class SendContactEmailAction
             return;
         }
 
+        $attachments = array_values(Arr::wrap($data['attachments'] ?? []));
+
+        if (ContactMailAttachments::problem($attachments) !== null) {
+            SecurityLog::refusal('contact_mail.refused', $context + ['reason' => 'attachment']);
+            self::refuse('Email not sent', (string) ContactMailAttachments::problem($attachments));
+
+            return;
+        }
+
         $recipients = 1 + count($ccContacts);
         $refusal = ContactMailLimits::claim($contact->organization, $user, $recipients);
 
@@ -282,7 +295,7 @@ final class SendContactEmailAction
         }
 
         try {
-            app(ContactEmails::class)->queue($contact, $user, (string) $data['subject'], (string) $data['message'], $deal, $company, $ccContacts);
+            app(ContactEmails::class)->queue($contact, $user, (string) $data['subject'], (string) $data['message'], $deal, $company, $ccContacts, $attachments);
         } catch (Throwable $exception) {
             ContactMailLimits::release($contact->organization, $user, $recipients);
 
@@ -729,7 +742,7 @@ final class SendContactEmailAction
     }
 
     /**
-     * @return list<TextInput|GuardedRichEditor>
+     * @return list<TextInput|GuardedRichEditor|FileUpload>
      */
     private static function fields(): array
     {
@@ -766,6 +779,24 @@ final class SendContactEmailAction
                         $fail(MergeFields::unfilledMessage($unfilled));
                     }
                 }),
+            FileUpload::make('attachments')
+                ->label('Attachments')
+                ->multiple()
+                ->maxFiles(ContactMailAttachments::MAX_FILES)
+                ->storeFiles(false)
+                ->previewable(false)
+                ->acceptedFileTypes(ContactMailAttachments::acceptedFileTypes())
+                ->validationMessages(['max' => 'You can attach at most 5 files.', 'mimetypes' => ContactMailAttachments::typeMessage()])
+                ->rule(fn (FileUpload $component): Closure => function (string $attribute, mixed $value, Closure $fail) use ($component): void {
+                    $files = Arr::wrap($component->getRawState());
+                    $totalBytes = ContactMailAttachments::totalBytes($files);
+                    $problem = ContactMailAttachments::fileProblem($value, $totalBytes);
+
+                    if ($problem !== null) {
+                        $fail($problem);
+                    }
+                })
+                ->helperText('Up to 5 files, 10 MB each and 15 MB in total: PDF, images, Word, Excel, PowerPoint, OpenDocument, CSV or text.'),
         ];
     }
 

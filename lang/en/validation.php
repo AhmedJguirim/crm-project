@@ -180,7 +180,7 @@ return [
 
     'custom' => [
         'files.*' => [
-            'mimetypes' => 'This file type is not accepted. Upload a CSV or Excel (.xlsx) file, or an image.',
+            'mimetypes' => 'This file type is not accepted. Check the accepted types under the field.',
         ],
     ],
 

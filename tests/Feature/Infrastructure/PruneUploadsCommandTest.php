@@ -50,6 +50,28 @@ it('respects the 24-hour boundary', function (string $diskName, string $file, in
     'company-imports 24 hours 1 second' => ['local', 'company-imports/'.UPLOAD_NAME.'.xlsx', 24 * 3600 + 1, false],
 ]);
 
+it('prunes the contact mail attachments left behind after 48 hours, with its own boundary', function (int $seconds, bool $exists) {
+    $file = 'contact-mail-attachments/o1-01jabcdefghjkmnpqrstvwxyz0.pdf';
+    ($this->uploadModifiedAgo)('local', $file, $seconds);
+
+    $this->artisan('uploads:prune')->assertSuccessful();
+
+    expect(Storage::disk('local')->exists($file))->toBe($exists);
+})->with([
+    'a day old (delivery may still be waiting)' => [25 * 3600, true],
+    'exactly 48 hours' => [48 * 3600, true],
+    '48 hours 1 second' => [48 * 3600 + 1, false],
+]);
+
+it('prunes only the top level of the contact mail attachment folder', function () {
+    ($this->uploadModifiedAgo)('local', 'contact-mail-attachments/nested/o1-01jabcdefghjkmnpqrstvwxyz0.pdf', 30 * 86400);
+    ($this->uploadModifiedAgo)('local', 'contact-mail-attachments/o1-01jabcdefghjkmnpqrstvwxyz1.pdf', 30 * 86400);
+
+    $this->artisan('uploads:prune')->expectsOutputToContain('Deleted 1 upload file.')->assertSuccessful();
+
+    expect(Storage::disk('local')->exists('contact-mail-attachments/nested/o1-01jabcdefghjkmnpqrstvwxyz0.pdf'))->toBeTrue();
+});
+
 it('deletes an abandoned import upload and keeps a recent one waiting in the queue', function () {
     ($this->uploadModifiedAgo)('local', 'contact-imports/'.UPLOAD_NAME.'.csv', 3 * 86400);
     ($this->uploadModifiedAgo)('local', 'company-imports/ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210ZyXw.csv', 3 * 3600);

@@ -11,6 +11,7 @@ use App\Models\Deal;
 use App\Models\OutboundEmail;
 use App\Models\OutboundEmailCc;
 use App\Models\User;
+use App\Support\Mail\ContactMailAttachments;
 use App\Support\Mail\ContactMailBody;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -18,12 +19,16 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use InvalidArgumentException;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Throwable;
 
 /**
  * The server-side entry point that queues a rich-text mail to a contact's address (FEAT-176, FEAT-190: the body is checked and sanitised here): writes the ledger row,
  * then queues `ContactMail`, which re-reads everything in the organization at delivery. The recipient is always the
  * contact's own email, never a caller-supplied address. It checks neither suppression nor the caps up front (the
- * caller refuses with messages; delivery re-checks suppression).
+ * caller refuses with messages; delivery re-checks suppression). Attached files (FEAT-193) are checked again here
+ * (type from content, size, count), copied to the private disk under server-built names before anything is written, and
+ * deleted again if queuing fails; the temporary uploads are deleted once the mail is queued.
  */
 final class ContactEmails
 {
@@ -35,11 +40,12 @@ final class ContactEmails
 
     /**
      * @param  list<Contact>  $ccContacts  the contacts to copy (Cc): their own addresses are read here, never supplied
+     * @param  list<TemporaryUploadedFile>  $attachments  the uploads to attach, checked here with `ContactMailAttachments::problem()`
      *
-     * @throws InvalidArgumentException when the contact's address is not one bare address, the subject or message is not valid, or the deal is not in the contact's organization or not the contact's deal, or the company is not in the contact's organization or not linked to the contact, or a Cc contact is not valid (more than `MAX_CC`, another organization, the To contact, merged, deleted, an address the app cannot mail, a repeated address, or not reachable: not linked to the company, to the deal's company, or sharing no live company with the contact)
+     * @throws InvalidArgumentException when the contact's address is not one bare address, the subject or message is not valid, or the deal is not in the contact's organization or not the contact's deal, or the company is not in the contact's organization or not linked to the contact, or a Cc contact is not valid (more than `MAX_CC`, another organization, the To contact, merged, deleted, an address the app cannot mail, a repeated address, or not reachable: not linked to the company, to the deal's company, or sharing no live company with the contact), or an attachment is not valid (see `ContactMailAttachments::problem()`, also a file already deleted)
      * @throws AuthorizationException when the sender is not a member of the contact's organization
      */
-    public function queue(Contact $contact, User $sender, string $subject, string $message, ?Deal $deal = null, ?Company $company = null, array $ccContacts = []): OutboundEmail
+    public function queue(Contact $contact, User $sender, string $subject, string $message, ?Deal $deal = null, ?Company $company = null, array $ccContacts = [], array $attachments = []): OutboundEmail
     {
         $recipient = mb_strtolower(trim((string) $contact->email));
         $subject = trim($subject);
@@ -59,6 +65,36 @@ final class ContactEmails
 
         throw_unless($contact->organization?->hasMember($sender) === true, AuthorizationException::class);
 
+        if (ContactMailAttachments::problem($attachments) !== null) {
+            throw new InvalidArgumentException('Invalid attachments.');
+        }
+
+        $stored = ContactMailAttachments::store($contact->organization_id, $attachments);
+
+        try {
+            $email = $this->writeAndQueue($contact, $sender, $recipient, $subject, $message, $deal, $company, $ccContacts, $ccAddresses, $stored);
+        } catch (Throwable $exception) {
+            ContactMailAttachments::delete($contact->organization_id, $stored);
+
+            throw $exception;
+        }
+
+        foreach ($attachments as $attachment) {
+            rescue(fn (): mixed => $attachment->delete());
+        }
+
+        return $email;
+    }
+
+    /**
+     * Writes the ledger row and its Cc rows in one transaction, then queues the mail.
+     *
+     * @param  list<Contact>  $ccContacts
+     * @param  list<string>  $ccAddresses
+     * @param  list<array{path: string, name: string, mime: string}>  $stored
+     */
+    private function writeAndQueue(Contact $contact, User $sender, string $recipient, string $subject, string $message, ?Deal $deal, ?Company $company, array $ccContacts, array $ccAddresses, array $stored): OutboundEmail
+    {
         $email = DB::transaction(function () use ($contact, $sender, $recipient, $ccContacts, $ccAddresses): OutboundEmail {
             $email = OutboundEmail::create([
                 'organization_id' => $contact->organization_id,
@@ -82,7 +118,7 @@ final class ContactEmails
             return $email;
         });
 
-        Mail::queue(new ContactMail($email->id, $contact->organization_id, $subject, ContactMailBody::sanitize($message), $deal?->getKey(), $company?->getKey()));
+        Mail::queue(new ContactMail($email->id, $contact->organization_id, $subject, ContactMailBody::sanitize($message), $deal?->getKey(), $company?->getKey(), $stored));
 
         return $email;
     }

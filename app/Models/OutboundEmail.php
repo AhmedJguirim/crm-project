@@ -40,6 +40,8 @@ class OutboundEmail extends Model
 
     public const string REASON_RECIPIENT_CHANGED = 'recipient_changed';
 
+    public const string REASON_ATTACHMENT_MISSING = 'attachment_missing';
+
     protected $fillable = [
         'organization_id',
         'sender_id',
@@ -88,6 +90,7 @@ class OutboundEmail extends Model
             self::REASON_TRANSPORT => 'The mail server did not accept it. Check the address and send it again.',
             self::REASON_CONTACT_UNAVAILABLE => 'The contact was deleted or merged before the email left.',
             self::REASON_RECIPIENT_CHANGED => "The contact's email address changed before the email left. Check it and send again.",
+            self::REASON_ATTACHMENT_MISSING => 'An attachment was no longer available when the email was due to leave. Send it again with the files.',
             default => null,
         };
     }

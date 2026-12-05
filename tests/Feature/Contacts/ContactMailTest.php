@@ -493,7 +493,7 @@ it('keeps the payload free of any Cc address', function () {
     $mail = new ContactMail(7, $this->acme->id, 'Hi', 'Body', null, $this->company->id);
 
     expect(serialize($mail))->not->toContain('paul@client.test')
-        ->and((new ReflectionClass($mail))->getConstructor()->getNumberOfParameters())->toBe(6);
+        ->and((new ReflectionClass($mail))->getConstructor()->getNumberOfParameters())->toBe(7);
 });
 
 it('refuses a bad Cc before writing anything', function (Closure $ccs) {

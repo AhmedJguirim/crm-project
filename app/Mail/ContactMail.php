@@ -14,6 +14,7 @@ use App\Models\Organization;
 use App\Models\OutboundEmail;
 use App\Models\OutboundEmailCc;
 use App\Models\User;
+use App\Support\Mail\ContactMailAttachments;
 use App\Support\Mail\ContactMailBody;
 use App\Support\Mail\EmailSuppression;
 use App\Support\NotificationText;
@@ -26,11 +27,13 @@ use Illuminate\Contracts\Mail\Mailer;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
+use Illuminate\Mail\Attachment;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Mail\SentMessage;
+use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 /**
@@ -45,6 +48,11 @@ use Throwable;
  * re-checked there (deleted or merged, address changed, "Do not email"): one that fails is dropped with a reason on its
  * row, the mail still goes to the To contact and the other Cc, and the sender is told in the bell which copies were
  * dropped. A delivered mail logs one Email activity per kept recipient.
+ *
+ * Attached files (FEAT-193) are named in the payload by path, display name and type, never as bytes: the files wait on
+ * the private disk and go to the To contact and every kept Cc. A path that is not one this organization's
+ * `ContactMailAttachments::store()` built, or a file that is gone, cancels the mail. The files are deleted as soon as
+ * the ledger row is final (sent, cancelled or failed), never while a retry may still need them.
  */
 final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQueue, ShouldQueueAfterCommit
 {
@@ -61,6 +69,17 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
      */
     private array $ccAddresses = [];
 
+    /**
+     * Not promoted on purpose: a payload queued before FEAT-193 has no such property and unserialises with `[]`. Not
+     * called `$attachments`: that is the parent `Mailable`'s own property.
+     *
+     * @var list<array{path: string, name: string, mime: string}>
+     */
+    public array $storedAttachments = [];
+
+    /**
+     * @param  list<array{path: string, name: string, mime: string}>  $attachments
+     */
     public function __construct(
         public int $outboundEmailId,
         public int $organizationId,
@@ -68,7 +87,10 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
         public string $messageHtml,
         public ?int $dealId = null,
         public ?int $companyId = null,
-    ) {}
+        array $attachments = [],
+    ) {
+        $this->storedAttachments = $attachments;
+    }
 
     /**
      * @return list<WithTenantContext>
@@ -91,6 +113,8 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
         $email = OutboundEmail::query()->find($this->outboundEmailId);
 
         if ($email === null || $email->status !== OutboundEmailStatus::Queued) {
+            $this->deleteAttachments();
+
             return null;
         }
 
@@ -120,6 +144,10 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             return $this->cancel($email, OutboundEmail::REASON_SUPPRESSED);
         }
 
+        if (! $this->attachmentsAreAvailable()) {
+            return $this->cancel($email, OutboundEmail::REASON_ATTACHMENT_MISSING);
+        }
+
         $keptCcContacts = $this->checkCcs($email);
 
         $this->email = $email;
@@ -139,6 +167,8 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             'provider_message_id' => $sent->getMessageId(),
         ]);
 
+        $this->deleteAttachments();
+
         $this->logActivity($contact, $sender);
 
         foreach ($keptCcContacts as $cc) {
@@ -156,6 +186,8 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
      */
     public function failed(Throwable $exception): void
     {
+        $this->deleteAttachments();
+
         $email = OutboundEmail::forOrganization($this->organizationId)
             ->whereKey($this->outboundEmailId)
             ->where('status', OutboundEmailStatus::Queued)
@@ -182,6 +214,19 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             replyTo: [new Address($this->sender->email, $this->sender->name)],
             subject: $this->subjectLine,
         );
+    }
+
+    /**
+     * @return list<Attachment>
+     */
+    public function attachments(): array
+    {
+        return array_values(array_map(
+            fn (array $attachment): Attachment => Attachment::fromStorageDisk(ContactMailAttachments::DISK, $attachment['path'])
+                ->as($attachment['name'])
+                ->withMime($attachment['mime']),
+            $this->storedAttachments,
+        ));
     }
 
     public function content(): Content
@@ -211,8 +256,42 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
             'type' => ActivityType::Email,
             'occurred_at' => now(),
             'subject' => $this->subjectLine,
-            'notes' => ContactMailBody::toText(ContactMailBody::sanitize($this->messageHtml)),
+            'notes' => $this->notes(),
         ]));
+    }
+
+    /**
+     * The text of the Email activity: the body as text and, when files were sent, a blank line and their names.
+     */
+    private function notes(): string
+    {
+        $notes = ContactMailBody::toText(ContactMailBody::sanitize($this->messageHtml));
+
+        if ($this->storedAttachments === []) {
+            return $notes;
+        }
+
+        return $notes."\n\nAttachments: ".implode(', ', array_column($this->storedAttachments, 'name'));
+    }
+
+    /**
+     * Whether every attached file is one this organization's `ContactMailAttachments::store()` built and is still on
+     * the disk.
+     */
+    private function attachmentsAreAvailable(): bool
+    {
+        foreach ($this->storedAttachments as $attachment) {
+            if (! ContactMailAttachments::isStoredPath($this->organizationId, $attachment['path']) || ! Storage::disk(ContactMailAttachments::DISK)->exists($attachment['path'])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function deleteAttachments(): void
+    {
+        ContactMailAttachments::delete($this->organizationId, $this->storedAttachments);
     }
 
     /**
@@ -292,6 +371,8 @@ final class ContactMail extends Mailable implements ShouldBeEncrypted, ShouldQue
 
     private function cancel(OutboundEmail $email, string $reason): null
     {
+        $this->deleteAttachments();
+
         $email->update([
             'status' => OutboundEmailStatus::Cancelled,
             'status_reason' => $reason,

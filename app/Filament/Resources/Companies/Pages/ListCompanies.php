@@ -92,7 +92,7 @@ class ListCompanies extends ListRecords
                             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                         ])
                         ->maxSize(ContactImportFileReader::MAX_UPLOAD_KILOBYTES)
-                        ->validationMessages(['max' => "This file is too large: the maximum is {$maximumSize}. Tip: save it as .xlsx, which is much smaller than CSV."])
+                        ->validationMessages(['mimetypes' => 'Upload a CSV or an Excel (.xlsx) file.', 'max' => "This file is too large: the maximum is {$maximumSize}. Tip: save it as .xlsx, which is much smaller than CSV."])
                         ->disk('local')
                         ->directory('company-imports')
                         ->visibility('private')

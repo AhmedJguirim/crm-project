@@ -23,7 +23,7 @@ beforeEach(function () {
         return $request->post($url, ['files' => [UploadedFile::fake()->create($name, 10)]], ['Accept' => 'application/json']);
     };
 
-    $this->typeMessage = 'This file type is not accepted. Upload a CSV or Excel (.xlsx) file, or an image.';
+    $this->typeMessage = 'This file type is not accepted. Check the accepted types under the field.';
 
     $this->realFile = function (string $clientName, string $content): UploadedFile {
         $path = tempnam(sys_get_temp_dir(), 'sec54');
@@ -263,7 +263,7 @@ it('refuses an html file named contacts.csv before writing it', function () {
         ->and(($this->uploadedFiles)())->toBeEmpty();
 });
 
-it('refuses a pdf and an unknown binary before writing them', function (UploadedFile $file) {
+it('refuses a zip and an unknown binary before writing them', function (UploadedFile $file) {
     $user = User::factory()->create(['email' => 'ana@example.com']);
 
     $response = ($this->postFile)($user, $file)->assertStatus(422);
@@ -271,9 +271,26 @@ it('refuses a pdf and an unknown binary before writing them', function (Uploaded
     expect($response->json('errors')['files.0'])->toBe([$this->typeMessage])
         ->and(($this->uploadedFiles)())->toBeEmpty();
 })->with([
-    'a pdf' => fn () => UploadedFile::fake()->create('report.pdf', 10, 'application/pdf'),
+    'a zip' => fn () => UploadedFile::fake()->create('archive.zip', 10, 'application/zip'),
     'a bin file' => fn () => UploadedFile::fake()->create('x.bin', 10),
 ]);
+
+it('stores a real pdf for the attachments of the contact Send email and refuses a real zip with the new sentence', function () {
+    $user = User::factory()->create(['email' => 'ana@example.com']);
+    $zipPath = tempnam(sys_get_temp_dir(), 'zip');
+    $zip = new ZipArchive;
+    $zip->open($zipPath, ZipArchive::OVERWRITE);
+    $zip->addFromString('a.txt', 'x');
+    $zip->close();
+
+    ($this->postFile)($user, ($this->realFile)('report.pdf', "%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"))->assertOk()->assertJsonCount(1, 'paths');
+
+    $stored = ($this->uploadedFiles)();
+    $response = ($this->postFile)($user, ($this->realFile)('archive.zip', (string) file_get_contents($zipPath)))->assertStatus(422);
+
+    expect($response->json('errors')['files.0'])->toBe(['This file type is not accepted. Check the accepted types under the field.'])
+        ->and(($this->uploadedFiles)())->toBe($stored);
+});
 
 it('does not mention the word files in the type message, which livewire rewrites', function () {
     expect(trans('validation.custom')['files.*']['mimetypes'])->not->toContain('files');

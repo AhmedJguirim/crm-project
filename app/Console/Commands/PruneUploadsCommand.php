@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\Mail\ContactMailAttachments;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Storage;
@@ -9,6 +10,10 @@ use Illuminate\Support\Str;
 use League\Flysystem\UnableToRetrieveMetadata;
 use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
 
+/**
+ * Deletes the abandoned temporary uploads and import files after 24 hours, the failed-rows files after 7 days and the
+ * contact mail attachments left behind after 48 hours.
+ */
 class PruneUploadsCommand extends Command
 {
     /**
@@ -16,6 +21,12 @@ class PruneUploadsCommand extends Command
      * and than Livewire's own one-day cleanup.
      */
     private const KEEP_HOURS = 24;
+
+    /**
+     * Files attached to a contact mail (FEAT-193) are deleted when their ledger row is final; this is the backstop. Far above a
+     * normal delivery (3 tries, backoff 60 s + 300 s): a mail delivered later is cancelled as "attachment missing".
+     */
+    private const CONTACT_MAIL_ATTACHMENT_KEEP_HOURS = 48;
 
     /** Import upload folders on the local disk (top level only). */
     private const IMPORT_DIRECTORIES = ['contact-imports', 'company-imports'];
@@ -30,7 +41,7 @@ class PruneUploadsCommand extends Command
 
     protected $signature = 'uploads:prune';
 
-    protected $description = 'Delete the temporary and abandoned import uploads older than 24 hours and the failed-rows files older than 7 days';
+    protected $description = 'Delete the temporary and abandoned import uploads older than 24 hours, the contact mail attachments older than 48 hours and the failed-rows files older than 7 days';
 
     public function handle(): int
     {
@@ -48,6 +59,9 @@ class PruneUploadsCommand extends Command
         foreach (self::IMPORT_DIRECTORIES as $directory) {
             $deleted += $this->pruneFiles($local, $local->files($directory), $limit, failedRowsLimit: $failedRowsLimit);
         }
+
+        $attachmentLimit = now()->subHours(self::CONTACT_MAIL_ATTACHMENT_KEEP_HOURS)->getTimestamp();
+        $deleted += $this->pruneFiles($local, $local->files(ContactMailAttachments::DIRECTORY), $attachmentLimit);
 
         $this->comment("Deleted {$deleted} upload ".Str::plural('file', $deleted).'.');
 
