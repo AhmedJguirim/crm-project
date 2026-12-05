@@ -46,6 +46,7 @@ dataset('forged record key forms', [
     'task contact' => ['task', 'contact_id', 'abc', 'contact_id'],
     'task deal' => ['task', 'deal_id', 'abc', 'deal_id'],
     'task contact, overflowing id' => ['task', 'contact_id', '9223372036854775808', 'contact_id'],
+    'invoice company' => ['invoice', 'company_id', 'abc', 'company_id'],
     'invoice contact' => ['invoice', 'contact_id', 'abc', 'contact_id'],
     'invoice deal' => ['invoice', 'deal_id', 'abc', 'deal_id'],
     'contact tags' => ['contact', 'tags', ['abc'], 'tags.0'],

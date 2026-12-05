@@ -106,10 +106,11 @@ class CreateInvoice extends CreateRecord
         $dealId = $this->positiveIntOrNull($this->prefillDealId);
 
         if ($dealId !== null) {
-            $deal = Deal::query()->with('contact')->find($dealId);
+            $deal = Deal::query()->with(['contact', 'company'])->find($dealId);
 
             if ($deal?->contact !== null) {
                 return [
+                    'company_id' => InvoiceForm::defaultCompanyId($deal->contact_id, $deal),
                     'contact_id' => $deal->contact_id,
                     'deal_id' => $deal->id,
                     'lines' => [['description' => $deal->title, 'quantity' => '1', 'unit_price' => $deal->value, 'tax_rate' => (string) (CurrentOrganization::find()?->default_tax_rate ?? '0')]],
@@ -129,7 +130,7 @@ class CreateInvoice extends CreateRecord
             return [];
         }
 
-        return ['contact_id' => $contact->id];
+        return ['company_id' => InvoiceForm::defaultCompanyId($contact->id), 'contact_id' => $contact->id];
     }
 
     private function positiveIntOrNull(?string $value): ?int

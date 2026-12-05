@@ -85,6 +85,20 @@ class Invoice extends Model
     }
 
     /**
+     * The name of the company billed for screens, followed by " (deleted)" when the company was deleted (null without a company).
+     */
+    public function companyLabel(): ?string
+    {
+        $company = $this->company;
+
+        if ($company === null) {
+            return null;
+        }
+
+        return $company->name.($company->trashed() ? ' (deleted)' : '');
+    }
+
+    /**
      * The contact's name for screens, followed by " (deleted)" when the contact was deleted (null without a contact).
      */
     public function contactLabel(): ?string

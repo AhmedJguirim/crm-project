@@ -31,6 +31,11 @@ class InvoiceInfolist
                         TextEntry::make('status')
                             ->badge(),
 
+                        TextEntry::make('company.name')
+                            ->label('Bill to')
+                            ->state(fn (Invoice $record): ?string => $record->companyLabel())
+                            ->placeholder('—'),
+
                         TextEntry::make('contact.name')
                             ->label('Contact')
                             ->state(fn (Invoice $record): ?string => $record->contactLabel())

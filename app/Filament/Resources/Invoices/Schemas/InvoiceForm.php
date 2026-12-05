@@ -5,9 +5,12 @@ namespace App\Filament\Resources\Invoices\Schemas;
 use App\Enums\Currency;
 use App\Enums\InvoiceStatus;
 use App\Filament\Support\RecordKeyField;
+use App\Filament\Support\StateCasts\RecordKeyStateCast;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
+use App\Services\Deals\DealCompany;
 use App\Services\Invoices\InvoiceLedger;
 use App\Services\Invoices\InvoiceLines;
 use App\Services\Invoices\InvoiceNumbers;
@@ -27,6 +30,7 @@ use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
 use Illuminate\Validation\Rule;
 
@@ -38,21 +42,73 @@ class InvoiceForm
 
     public const TAX_RATE_MESSAGE = 'Enter a tax rate from 0 to 100 with at most 2 decimals.';
 
+    private const COMPANY_MESSAGE = 'Pick a company from the list.';
+
+    private const PAIR_MESSAGE = 'This contact isn\'t linked to the selected company. Pick one of its contacts or clear "Bill to".';
+
     private const STATUS_REFUSAL = 'Only the owner, an admin or the person who created this invoice can change its status.';
 
     public static function configure(Schema $schema): Schema
     {
         return $schema
             ->components([
+                RecordKeyField::select('company_id')
+                    ->label('Bill to')
+                    ->relationship(
+                        'company',
+                        'name',
+                        fn (Builder $query, ?Invoice $record): Builder => $query
+                            ->where('companies.organization_id', CurrentOrganization::find()?->id)
+                            ->where(fn (Builder $query): Builder => $query
+                                ->whereNull('companies.deleted_at')
+                                ->when($record?->company_id, fn (Builder $query, int $companyId): Builder => $query->orWhere('companies.id', $companyId)))
+                    )
+                    ->getOptionLabelFromRecordUsing(fn (Company $company): string => $company->name.($company->trashed() ? ' (deleted)' : ''))
+                    ->placeholder('No company')
+                    ->nullable()
+                    ->searchable()
+                    ->preload()
+                    ->live()
+                    ->disabled(fn (?Invoice $record): bool => self::isIssued($record))
+                    ->helperText(fn (?Invoice $record): ?string => self::isIssued($record)
+                        ? "The company billed can't change once the invoice is issued."
+                        : null)
+                    ->afterStateUpdated(function (Get $get, Set $set, mixed $state): void {
+                        $companyId = RecordKeyStateCast::toKey($state);
+                        $contactId = RecordKeyStateCast::toKey($get('contact_id'));
+
+                        if ($companyId === null || $contactId === null) {
+                            return;
+                        }
+
+                        if (! self::contactIsLinkedToCompany($contactId, $companyId)) {
+                            $set('contact_id', null);
+                            $set('deal_id', null);
+                        }
+                    })
+                    ->rules([
+                        fn (?Invoice $record) => Rule::exists(Company::class, 'id')->where(
+                            fn ($query) => $query
+                                ->where('organization_id', CurrentOrganization::find()?->id)
+                                ->where(fn ($query) => $query
+                                    ->whereNull('deleted_at')
+                                    ->when($record?->company_id, fn ($query, int $companyId) => $query->orWhere('id', $companyId)))
+                        ),
+                    ])
+                    ->validationMessages(['exists' => self::COMPANY_MESSAGE, 'in' => self::COMPANY_MESSAGE]),
+
                 RecordKeyField::select('contact_id')
                     ->label('Contact')
                     ->relationship(
                         'contact',
                         'name',
-                        fn (Builder $query, ?Invoice $record): Builder => $query
+                        fn (Builder $query, ?Invoice $record, Get $get): Builder => $query
                             ->where('organization_id', CurrentOrganization::find()?->id)
                             ->where(fn (Builder $query): Builder => $query
-                                ->whereNull('contacts.deleted_at')
+                                ->where(fn (Builder $query): Builder => $query
+                                    ->whereNull('contacts.deleted_at')
+                                    ->when(self::companyIdForContacts($get, $record), fn (Builder $query, int $companyId): Builder => $query
+                                        ->whereIn('contacts.id', DB::table('company_contact')->where('company_id', $companyId)->select('contact_id'))))
                                 ->when($record?->contact_id, fn (Builder $query, int $contactId): Builder => $query->orWhere('contacts.id', $contactId)))
                     )
                     ->getOptionLabelFromRecordUsing(fn (Contact $contact): string => $contact->name.($contact->trashed() ? ' (deleted)' : ''))
@@ -60,8 +116,15 @@ class InvoiceForm
                     ->searchable()
                     ->preload()
                     ->live()
-                    ->afterStateUpdated(function (Set $set): void {
+                    ->helperText(fn (Get $get): ?string => filled($get('company_id'))
+                        ? 'Only the contacts of the selected company are listed.'
+                        : null)
+                    ->afterStateUpdated(function (mixed $state, Set $set, Get $get): void {
                         $set('deal_id', null);
+
+                        if (blank($get('company_id'))) {
+                            $set('company_id', self::defaultCompanyId(RecordKeyStateCast::toKey($state)));
+                        }
                     })
                     ->rules([
                         fn (?Invoice $record) => Rule::exists(Contact::class, 'id')->where(
@@ -71,7 +134,15 @@ class InvoiceForm
                                     ->whereNull('deleted_at')
                                     ->when($record?->contact_id, fn ($query, int $contactId) => $query->orWhere('id', $contactId)))
                         ),
-                    ]),
+                        fn (Get $get, ?Invoice $record): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get, $record): void {
+                            $message = self::pairRefusal($get, $record, $value);
+
+                            if ($message !== null) {
+                                $fail($message);
+                            }
+                        },
+                    ])
+                    ->validationMessages(['in' => fn (Get $get, ?Invoice $record): ?string => self::pairRefusal($get, $record, $get('contact_id'))]),
 
                 RecordKeyField::select('deal_id')
                     ->label('Deal')
@@ -98,13 +169,21 @@ class InvoiceForm
                             ->all();
                     })
                     ->afterStateUpdated(function (?string $state, Set $set, Get $get): void {
-                        if (! $state || self::currencyCode($get('currency')) !== self::homeCurrencyCode()) {
+                        if (! $state) {
                             return;
                         }
 
                         $deal = Deal::find($state);
 
                         if (! $deal) {
+                            return;
+                        }
+
+                        if (blank($get('company_id'))) {
+                            $set('company_id', self::defaultCompanyId(RecordKeyStateCast::toKey($get('contact_id')), $deal));
+                        }
+
+                        if (self::currencyCode($get('currency')) !== self::homeCurrencyCode()) {
                             return;
                         }
 
@@ -554,6 +633,59 @@ class InvoiceForm
         }
 
         return (int) round((float) $first * 100) === (int) round((float) $second * 100);
+    }
+
+    /**
+     * The company to bill by default: the deal's live company when the contact is linked to it, else the only live
+     * company of the contact; null when there is none, several, or no contact.
+     */
+    public static function defaultCompanyId(?int $contactId, ?Deal $deal = null): ?int
+    {
+        if ($contactId === null) {
+            return null;
+        }
+
+        $dealCompanyId = $deal?->company?->id;
+
+        if ($dealCompanyId !== null && self::contactIsLinkedToCompany($contactId, $dealCompanyId)) {
+            return $dealCompanyId;
+        }
+
+        return DealCompany::defaultIdFor($contactId);
+    }
+
+    /**
+     * The company the contact list and the pair rule use: the stored company once the invoice is issued (the field is
+     * locked and the browser's value is ignored), else the one picked in the form.
+     */
+    private static function companyIdForContacts(Get $get, ?Invoice $record): ?int
+    {
+        return self::isIssued($record) ? $record->company_id : RecordKeyStateCast::toKey($get('company_id'));
+    }
+
+    /**
+     * The refusal of a contact that is not linked to the company the invoice is billed to, null when the pair is fine
+     * (no company, no readable contact, the pair already stored on the record, or a linked contact).
+     */
+    private static function pairRefusal(Get $get, ?Invoice $record, mixed $value): ?string
+    {
+        $companyId = self::companyIdForContacts($get, $record);
+        $contactId = RecordKeyStateCast::toKey($value);
+
+        if ($companyId === null || $contactId === null) {
+            return null;
+        }
+
+        if ($record !== null && $record->company_id === $companyId && $record->contact_id === $contactId) {
+            return null;
+        }
+
+        return self::contactIsLinkedToCompany($contactId, $companyId) ? null : self::PAIR_MESSAGE;
+    }
+
+    private static function contactIsLinkedToCompany(int $contactId, int $companyId): bool
+    {
+        return DB::table('company_contact')->where('company_id', $companyId)->where('contact_id', $contactId)->exists();
     }
 
     /**
