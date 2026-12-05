@@ -46,6 +46,8 @@ class AdminPanelProvider extends PanelProvider
             ->default()
             ->id('admin')
             ->path('admin')
+            ->brandLogo(fn (): View => view('filament.brand-logo'))
+            ->favicon(asset('favicon.svg'))
             ->login(Login::class)
             ->registration(Register::class)
             ->emailVerification(EmailVerificationPrompt::class)

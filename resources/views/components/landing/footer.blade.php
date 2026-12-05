@@ -9,7 +9,7 @@
     <div class="landing-container py-16">
         <div class="grid gap-10 md:grid-cols-3">
             <div>
-                <div class="text-xl font-black text-white">{{ config('app.name') }}</div>
+                <div class="flex items-center gap-2 text-xl font-black text-white"><x-app-logo-icon class="h-7 w-auto text-primary-500" aria-hidden="true" /><span>{{ config('app.name') }}</span></div>
                 <p class="mt-3 max-w-xs text-sm leading-7">A simple CRM for consultants, freelancers and small sales teams.</p>
             </div>
 
