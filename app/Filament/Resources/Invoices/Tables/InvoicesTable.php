@@ -9,6 +9,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
 use App\Exceptions\InvoicePaymentRefused;
 use App\Filament\Actions\ExportInvoicesAction;
+use App\Filament\Resources\Companies\CompanyResource;
 use App\Filament\Resources\Contacts\ContactResource;
 use App\Filament\Resources\Deals\DealResource;
 use App\Filament\Support\Filters\OptionSelectFilter;
@@ -52,8 +53,18 @@ class InvoicesTable
                     ->searchable()
                     ->sortable(),
 
+                TextColumn::make('company.name')
+                    ->label('Company')
+                    ->placeholder('—')
+                    ->searchable()
+                    ->formatStateUsing(fn (Invoice $record): ?string => $record->companyLabel())
+                    ->url(fn (Invoice $record): ?string => $record->company
+                        ? CompanyResource::getUrl('edit', ['record' => $record->company])
+                        : null),
+
                 TextColumn::make('contact.name')
                     ->label('Contact')
+                    ->placeholder('—')
                     ->searchable()
                     ->formatStateUsing(fn (Invoice $record): ?string => $record->contactLabel())
                     ->url(fn (Invoice $record): ?string => $record->contact
@@ -108,6 +119,12 @@ class InvoicesTable
                 OptionSelectFilter::make('status')
                     ->options(InvoiceStatus::class)
                     ->multiple(),
+
+                RecordKeySelectFilter::make('company_id')
+                    ->label('Company')
+                    ->relationship('company', 'name', fn (Builder $query): Builder => $query->whereNull('companies.deleted_at'))
+                    ->searchable()
+                    ->preload(),
 
                 RecordKeySelectFilter::make('contact_id')
                     ->label('Contact')

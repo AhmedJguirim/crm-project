@@ -65,7 +65,7 @@ class InvoiceResource extends Resource
     {
         return parent::getEloquentQuery()
             ->where('organization_id', CurrentOrganization::get()->id)
-            ->with(['contact', 'deal']);
+            ->with(['contact', 'company', 'deal']);
     }
 
     public static function getPages(): array

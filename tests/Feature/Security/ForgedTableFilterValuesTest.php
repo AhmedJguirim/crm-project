@@ -36,6 +36,7 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
+use App\Models\Organization;
 use App\Models\Segment;
 use App\Models\Tag;
 use App\Models\User;
@@ -170,6 +171,57 @@ test('another organization contact matches nothing and its name never shows', fu
         ->set('tableFilters.contact_id.value', (string) $this->globexContact->id)
         ->assertCanNotSeeTableRecords([$this->annDeal, $this->bobDeal])
         ->assertDontSee('Globex Secret Contact');
+});
+
+/**
+ * @return array{0: Company, 1: Invoice, 2: Invoice} a company, an invoice billed to it and an invoice of the contact without company
+ */
+function forgedCompanyInvoices(Organization $org, Contact $contact): array
+{
+    $company = Company::factory()->create(['organization_id' => $org->id, 'name' => 'Ann Corp']);
+    $a = Invoice::factory()->billedToCompany($company)->create(['invoice_number' => 'INV-FORGED-A']);
+    $b = Invoice::factory()->create([
+        'organization_id' => $org->id,
+        'contact_id' => $contact->id,
+        'company_id' => null,
+        'invoice_number' => 'INV-FORGED-B',
+    ]);
+
+    return [$company, $a, $b];
+}
+
+test('a valid company id still filters the invoices list', function () {
+    [$annCorp, $invoiceA, $invoiceB] = forgedCompanyInvoices($this->org, $this->bob);
+
+    Livewire::test(ListInvoices::class)
+        ->set('tableFilters.company_id.value', (string) $annCorp->id)
+        ->assertCanSeeTableRecords([$invoiceA])
+        ->assertCanNotSeeTableRecords([$invoiceB])
+        ->assertSee('Company: Ann Corp');
+});
+
+test('another organization company id matches nothing on the invoices list and its name never shows', function () {
+    [, $invoiceA, $invoiceB] = forgedCompanyInvoices($this->org, $this->bob);
+    $secret = Company::factory()->create([
+        'organization_id' => $this->gina->personalOrganization()->id,
+        'name' => 'Globex Secret Company',
+    ]);
+
+    Livewire::test(ListInvoices::class)
+        ->set('tableFilters.company_id.value', (string) $secret->id)
+        ->assertCanNotSeeTableRecords([$invoiceA, $invoiceB])
+        ->assertDontSee('Globex Secret Company');
+});
+
+test('a junk company id in the invoices list URL is a 200 and is ignored', function () {
+    [, $invoiceA, $invoiceB] = forgedCompanyInvoices($this->org, $this->bob);
+
+    $this->get(InvoiceResource::getUrl('index', tenant: $this->org).'?filters[company_id][value]=abc')->assertOk();
+
+    Livewire::withQueryParams(['filters' => ['company_id' => ['value' => 'abc']]])
+        ->test(ListInvoices::class)
+        ->assertCanSeeTableRecords([$invoiceA, $invoiceB])
+        ->assertDontSee('Company: ');
 });
 
 test('another organization user in the owner filter matches nothing', function () {
