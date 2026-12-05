@@ -8,6 +8,7 @@ use App\Enums\PaymentMethod;
 use App\Jobs\ExportInvoicesJob;
 use App\Jobs\Middleware\ReleasesImportExportSlot;
 use App\Jobs\Middleware\WithTenantContext;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
@@ -273,6 +274,20 @@ it('keeps the contact of a soft-deleted contact', function () {
     ($this->run)([$this->a->id]);
 
     expect(($this->zipRows)('invoices.csv')[0]['contact'])->toBe($this->contact->name);
+});
+
+it('keeps the name of a deleted billed company', function () {
+    $globex = Company::factory()->create(['organization_id' => $this->org->id, 'name' => 'Globex SA']);
+    $this->a->update(['company_id' => $globex->id]);
+    $globex->delete();
+
+    ($this->run)([$this->a->id, $this->b->id]);
+
+    $rows = ($this->zipRows)('invoices.csv');
+
+    expect($rows[0]['company'])->toBe('Globex SA')
+        ->and($rows[0]['company id'])->toBe((string) $globex->id)
+        ->and($rows[1]['company'])->toBe('');
 });
 
 it('leaves no temporary file behind, in CSV and in XLSX', function (string $format) {

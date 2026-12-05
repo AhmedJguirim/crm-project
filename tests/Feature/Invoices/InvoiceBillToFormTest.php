@@ -215,13 +215,36 @@ describe('saving', function () {
             ->and($invoice->contact_id)->toBe($this->ava->id);
     });
 
-    test('the contact is still required', function () {
+    test('a company-only invoice is created', function () {
         Livewire::test(CreateInvoice::class)
             ->fillForm(['company_id' => $this->globex->id, 'contact_id' => null, 'lines' => [invoiceLineState()]])
             ->call('create')
-            ->assertHasFormErrors(['contact_id' => 'required']);
+            ->assertHasNoFormErrors();
 
-        expect(Invoice::query()->count())->toBe(0);
+        $invoice = Invoice::query()->sole();
+
+        expect($invoice->company_id)->toBe($this->globex->id)
+            ->and($invoice->contact_id)->toBeNull();
+    });
+
+    test('neither a company nor a contact is refused with a message', function () {
+        $page = Livewire::test(CreateInvoice::class)
+            ->fillForm(['company_id' => null, 'contact_id' => null, 'lines' => [invoiceLineState()]])
+            ->call('create');
+
+        expect($page->errors()->get('data.contact_id'))->toBe(['Pick a contact, or a company in "Bill to".'])
+            ->and(Invoice::query()->count())->toBe(0);
+    });
+
+    test('clearing the contact of a Sent invoice billed to a company is saved', function () {
+        $invoice = ($this->draft)($this->globex, $this->zoe, InvoiceStatus::Sent);
+
+        Livewire::test(EditInvoice::class, ['record' => $invoice->id])
+            ->fillForm(['contact_id' => null])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        expect($invoice->fresh())->company_id->toBe($this->globex->id)->contact_id->toBeNull();
     });
 
     test('an old pair still saves after the contact left the company', function () {

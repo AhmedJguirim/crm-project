@@ -281,12 +281,25 @@
             <div class="info-col">
                 <div class="info-label">Bill To</div>
                 <div class="info-value">
-                    <strong>{{ $invoice->contact->name }}</strong><br>
-                    @if ($invoice->contact->email)
-                        {{ $invoice->contact->email }}<br>
-                    @endif
-                    @if ($invoice->contact->phone)
-                        {{ $invoice->contact->phone }}
+                    @if ($invoice->company)
+                        <strong>{{ $invoice->company->name }}</strong><br>
+                        @if ($invoice->contact)
+                            Attn: {{ $invoice->contact->name }}<br>
+                            @if ($invoice->contact->email)
+                                {{ $invoice->contact->email }}<br>
+                            @endif
+                            @if ($invoice->contact->phone)
+                                {{ $invoice->contact->phone }}
+                            @endif
+                        @endif
+                    @else
+                        <strong>{{ $invoice->contact->name }}</strong><br>
+                        @if ($invoice->contact->email)
+                            {{ $invoice->contact->email }}<br>
+                        @endif
+                        @if ($invoice->contact->phone)
+                            {{ $invoice->contact->phone }}
+                        @endif
                     @endif
                 </div>
             </div>

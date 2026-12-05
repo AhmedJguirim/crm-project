@@ -37,7 +37,7 @@ use Throwable;
  * The queued payload holds ids and the user's text only (no model: a tenant model restored in a worker has no tenant
  * context) and is encrypted. At delivery everything is read again inside the organization, and a delivery that is no
  * longer allowed ends as a cancelled ledger row with a reason, never as a failing job. A row that left `queued` is
- * never sent twice. A delivered mail logs an Email activity on the billing contact and deal. A delivery that ends not
+ * never sent twice. A delivered mail logs an Email activity on the billing contact, the company billed and the deal. A delivery that ends not
  * sent or failed tells its sender in the bell, without the address.
  */
 final class InvoiceMail extends Mailable implements ShouldBeEncrypted, ShouldQueue, ShouldQueueAfterCommit
@@ -199,8 +199,8 @@ final class InvoiceMail extends Mailable implements ShouldBeEncrypted, ShouldQue
     }
 
     /**
-     * Writes the Email activity of a delivered mail (FEAT-114) on the billing contact (even a deleted one) and the
-     * invoice's deal, through the model so the segment resync is queued. The mail has already left and its ledger row
+     * Writes the Email activity of a delivered mail (FEAT-114) on the billing contact (even a deleted one), the company
+     * billed (even a deleted one) and the invoice's deal, through the model so the segment resync is queued. The mail has already left and its ledger row
      * is final, so a failure here is reported and never fails the job.
      */
     private function logActivity(Invoice $invoice, OutboundEmail $email, User $sender): void
@@ -208,6 +208,7 @@ final class InvoiceMail extends Mailable implements ShouldBeEncrypted, ShouldQue
         rescue(fn (): Activity => Activity::create([
             'organization_id' => $invoice->organization_id,
             'contact_id' => $invoice->contact_id,
+            'company_id' => $invoice->company_id,
             'deal_id' => $invoice->deal_id,
             'user_id' => $sender->id,
             'type' => ActivityType::Email,

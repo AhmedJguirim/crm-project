@@ -9,6 +9,7 @@ use App\Enums\OutboundEmailStatus;
 use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Mail\InvoiceMail;
 use App\Models\Activity;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
@@ -340,6 +341,34 @@ it('logs one Email activity on the contact and the deal when the mail is deliver
         ->and($activity->company_id)->toBeNull()
         ->and($activity->user_id)->toBe($this->mia->id)
         ->and($activity->subject)->toBe('Invoice INV-2026-001 sent by email')
+        ->and($activity->notes)->toBe('Sent to billing@client.test with the invoice PDF attached.');
+});
+
+it('logs the Email activity on the company billed too (FEAT-202)', function () {
+    $company = Company::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Globex SA']);
+    $this->invoice->update(['company_id' => $company->id]);
+
+    app(InvoiceEmails::class)->queue($this->invoice, $this->mia, 'billing@client.test', 'Invoice', 'Hi');
+
+    $activity = Activity::forOrganization($this->acme->id)->sole();
+
+    expect($activity->contact_id)->toBe($this->zoe->id)
+        ->and($activity->company_id)->toBe($company->id)
+        ->and($activity->deal_id)->toBeNull()
+        ->and($activity->subject)->toBe('Invoice INV-2026-001 sent by email');
+});
+
+it('logs an Email activity for a company-only invoice without a deal (FEAT-202)', function () {
+    $company = Company::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Globex SA']);
+    $this->invoice->update(['company_id' => $company->id, 'contact_id' => null]);
+
+    app(InvoiceEmails::class)->queue($this->invoice, $this->mia, 'billing@client.test', 'Invoice', 'Hi');
+
+    $activity = Activity::forOrganization($this->acme->id)->sole();
+
+    expect($activity->contact_id)->toBeNull()
+        ->and($activity->deal_id)->toBeNull()
+        ->and($activity->company_id)->toBe($company->id)
         ->and($activity->notes)->toBe('Sent to billing@client.test with the invoice PDF attached.');
 });
 

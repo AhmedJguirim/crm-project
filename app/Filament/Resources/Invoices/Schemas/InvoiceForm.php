@@ -44,6 +44,8 @@ class InvoiceForm
 
     private const COMPANY_MESSAGE = 'Pick a company from the list.';
 
+    private const BILLED_PARTY_MESSAGE = 'Pick a contact, or a company in "Bill to".';
+
     private const PAIR_MESSAGE = 'This contact isn\'t linked to the selected company. Pick one of its contacts or clear "Bill to".';
 
     private const STATUS_REFUSAL = 'Only the owner, an admin or the person who created this invoice can change its status.';
@@ -112,7 +114,7 @@ class InvoiceForm
                                 ->when($record?->contact_id, fn (Builder $query, int $contactId): Builder => $query->orWhere('contacts.id', $contactId)))
                     )
                     ->getOptionLabelFromRecordUsing(fn (Contact $contact): string => $contact->name.($contact->trashed() ? ' (deleted)' : ''))
-                    ->required()
+                    ->required(fn (Get $get, ?Invoice $record): bool => self::companyIdForContacts($get, $record) === null)
                     ->searchable()
                     ->preload()
                     ->live()
@@ -142,7 +144,10 @@ class InvoiceForm
                             }
                         },
                     ])
-                    ->validationMessages(['in' => fn (Get $get, ?Invoice $record): ?string => self::pairRefusal($get, $record, $get('contact_id'))]),
+                    ->validationMessages([
+                        'required' => self::BILLED_PARTY_MESSAGE,
+                        'in' => fn (Get $get, ?Invoice $record): ?string => self::pairRefusal($get, $record, $get('contact_id')),
+                    ]),
 
                 RecordKeyField::select('deal_id')
                     ->label('Deal')

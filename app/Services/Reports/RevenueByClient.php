@@ -21,8 +21,8 @@ use Illuminate\Support\Collection;
  * Collected is the net invoice ledger dated in the period (payments minus refunds, every invoice status), net of tax:
  * each payment counts its share before tax. Outstanding is the unpaid balance of the Sent, Partial and Overdue
  * invoices as of today, tax included.
- * An invoice counts for the company of its deal; without a deal company, for its contact's company when the contact
- * has exactly one live company; otherwise for the contact itself. Soft-deleted companies and contacts keep their row,
+ * An invoice counts for the company it is billed to; without one, for the company of its deal; without a deal company,
+ * for its contact's company when the contact has exactly one live company; otherwise for the contact itself. Soft-deleted companies and contacts keep their row,
  * labelled "(deleted)". The owner filter is the invoice creator. Every amount is in the home currency, each invoice at its frozen exchange rate.
  */
 final class RevenueByClient
@@ -45,8 +45,8 @@ final class RevenueByClient
                 ->on('invoices.organization_id', '=', 'invoice_payments.organization_id'))
             ->whereBetween('invoice_payments.paid_on', $period->dates())
             ->when($ownerId !== null, fn (Builder $query): Builder => $query->where('invoices.created_by', $ownerId))
-            ->groupBy('invoices.contact_id', 'invoices.deal_id')
-            ->select(['invoices.contact_id', 'invoices.deal_id'])
+            ->groupBy('invoices.company_id', 'invoices.contact_id', 'invoices.deal_id')
+            ->select(['invoices.company_id', 'invoices.contact_id', 'invoices.deal_id'])
             ->selectRaw(
                 'SUM(CASE WHEN invoice_payments.kind = ? THEN 1 ELSE -1 END * '.HomeAmount::sql(HomeAmount::PAYMENT_NET_OF_TAX).') AS collected',
                 [InvoicePaymentKind::Payment->value, HomeAmount::binding()],
@@ -57,8 +57,8 @@ final class RevenueByClient
         $balanceRows = Invoice::query()
             ->outstanding()
             ->when($ownerId !== null, fn (Builder $query): Builder => $query->where('created_by', $ownerId))
-            ->groupBy('contact_id', 'deal_id')
-            ->select(['contact_id', 'deal_id'])
+            ->groupBy('company_id', 'contact_id', 'deal_id')
+            ->select(['company_id', 'contact_id', 'deal_id'])
             ->selectRaw('SUM('.HomeAmount::sql('invoices.amount - invoices.amount_paid').') AS balance', [HomeAmount::binding()])
             ->toBase()
             ->get();
@@ -74,13 +74,13 @@ final class RevenueByClient
         $clients = [];
 
         foreach ($collectedRows as $row) {
-            $client = $resolver($row->contact_id, $row->deal_id);
+            $client = $resolver($row->company_id, $row->contact_id, $row->deal_id);
             $clients[$client['key']] ??= ['client' => $client['label'], 'kind' => $client['kind'], 'collected' => 0, 'outstanding' => 0];
             $clients[$client['key']]['collected'] += InvoiceLedger::cents($row->collected);
         }
 
         foreach ($balanceRows as $row) {
-            $client = $resolver($row->contact_id, $row->deal_id);
+            $client = $resolver($row->company_id, $row->contact_id, $row->deal_id);
             $clients[$client['key']] ??= ['client' => $client['label'], 'kind' => $client['kind'], 'collected' => 0, 'outstanding' => 0];
             $clients[$client['key']]['outstanding'] += InvoiceLedger::cents($row->balance);
         }
@@ -137,29 +137,38 @@ final class RevenueByClient
     }
 
     /**
-     * Loads, in a constant number of queries, what the attribution rule needs for the given (contact, deal) pairs and
-     * returns the function that maps one pair to its client.
+     * Loads, in a constant number of queries, what the attribution rule needs for the given (company, contact, deal)
+     * triples and returns the function that maps one triple to its client. It is never called with both the company
+     * and the contact empty (the invoices table refuses that).
      *
-     * @param  Collection<int, object>  $pairs  rows with `contact_id` and `deal_id`
-     * @return callable(int, ?int): array{key: string, label: string, kind: string}
+     * @param  Collection<int, object>  $pairs  rows with `company_id`, `contact_id` and `deal_id`
+     * @return callable(?int, ?int, ?int): array{key: string, label: string, kind: string}
      */
     private static function resolver(Collection $pairs): callable
     {
         $dealIds = $pairs->pluck('deal_id')->filter()->unique()->values();
-        $contactIds = $pairs->pluck('contact_id')->unique()->values();
+        $contactIds = $pairs->pluck('contact_id')->filter()->unique()->values();
 
         $dealCompanyIds = $dealIds->isEmpty()
             ? collect()
             : Deal::query()->whereIn('id', $dealIds)->whereNotNull('company_id')->pluck('company_id', 'id');
 
-        $companies = $dealCompanyIds->isEmpty()
+        $companyIds = $pairs->pluck('company_id')->filter()->concat($dealCompanyIds->values())->unique()->values();
+
+        $companies = $companyIds->isEmpty()
             ? collect()
-            : Company::withTrashed()->whereIn('id', $dealCompanyIds->unique()->values())->get(['id', 'name', 'deleted_at'])->keyBy('id');
+            : Company::withTrashed()->whereIn('id', $companyIds)->get(['id', 'name', 'deleted_at'])->keyBy('id');
 
-        $contacts = Contact::withTrashed()->whereIn('id', $contactIds)->with('companies:id,name')->get()->keyBy('id');
+        $contacts = $contactIds->isEmpty()
+            ? collect()
+            : Contact::withTrashed()->whereIn('id', $contactIds)->with('companies:id,name')->get()->keyBy('id');
 
-        return function (int $contactId, ?int $dealId) use ($dealCompanyIds, $companies, $contacts): array {
-            $company = $dealId !== null && $dealCompanyIds->has($dealId) ? $companies->get($dealCompanyIds->get($dealId)) : null;
+        return function (?int $companyId, ?int $contactId, ?int $dealId) use ($dealCompanyIds, $companies, $contacts): array {
+            $company = $companyId !== null ? $companies->get($companyId) : null;
+
+            if (! $company instanceof Company && $dealId !== null && $dealCompanyIds->has($dealId)) {
+                $company = $companies->get($dealCompanyIds->get($dealId));
+            }
 
             if ($company instanceof Company) {
                 return [
@@ -169,7 +178,7 @@ final class RevenueByClient
                 ];
             }
 
-            $contact = $contacts->get($contactId);
+            $contact = $contactId !== null ? $contacts->get($contactId) : null;
 
             if ($contact instanceof Contact && $contact->companies->count() === 1) {
                 $liveCompany = $contact->companies->first();

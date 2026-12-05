@@ -5,6 +5,7 @@ use App\Enums\ExportFormat;
 use App\Enums\InvoicePaymentKind;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
@@ -88,7 +89,7 @@ beforeEach(function () {
 
     $this->loadInvoice = fn (Invoice $invoice): Invoice => Invoice::query()
         ->withHomeAmount('TND')
-        ->with(['contact' => fn (BelongsTo $query) => $query->withTrashed(), 'deal', 'creator'])
+        ->with(['contact' => fn (BelongsTo $query) => $query->withTrashed(), 'company', 'deal', 'creator'])
         ->findOrFail($invoice->id);
 
     $this->loadPayment = fn (InvoicePayment $payment): InvoicePayment => InvoicePayment::query()->with(['invoice', 'recordedBy'])->findOrFail($payment->id);
@@ -113,11 +114,11 @@ beforeEach(function () {
 it('names the invoice and payment columns, the timezone on the timestamps only', function () {
     expect(($this->writer)()->invoiceHeaders())->toBe([
         'id', 'number', 'status', 'currency', 'exchange rate', 'subtotal', 'tax', 'amount', 'amount paid', 'home amount (TND)', 'payment terms (days)', 'issued on', 'due on', 'paid on',
-        'contact id', 'contact', 'contact email', 'deal id', 'deal', 'created by', 'notes', 'tax exempt note',
+        'contact id', 'contact', 'contact email', 'deal id', 'deal', 'company id', 'company', 'created by', 'notes', 'tax exempt note',
         'created at (Pacific/Auckland)', 'updated at (Pacific/Auckland)',
     ])->and(($this->writer)()->paymentHeaders())->toBe([
         'id', 'invoice id', 'invoice number', 'kind', 'amount', 'currency', 'paid on', 'method', 'reference', 'recorded by', 'created at (Pacific/Auckland)',
-    ])->and(InvoiceExportWriter::INVOICE_COLUMNS)->toHaveCount(24)
+    ])->and(InvoiceExportWriter::INVOICE_COLUMNS)->toHaveCount(26)
         ->and(InvoiceExportWriter::PAYMENT_COLUMNS)->toHaveCount(11);
 });
 
@@ -130,8 +131,8 @@ it('writes an invoice row in a CSV', function () {
 
     expect($row)->toBe([
         $this->invoiceA->id, 'INV-2026-0001', 'Partial', 'EUR', '3.4', '1200.50', '0.00', '1200.50', '200.00', '4081.70', 30, '01-11-2026', '01-12-2026', '07-11-2026',
-        $this->contact->id, 'Hélène Durand', 'helene@example.com', $this->deal->id, 'Website redesign', 'owner@example.com', 'Thanks', '',
-        '11-11-2026 11:30', $row[23],
+        $this->contact->id, 'Hélène Durand', 'helene@example.com', $this->deal->id, 'Website redesign', '', '', 'owner@example.com', 'Thanks', '',
+        '11-11-2026 11:30', $row[25],
     ]);
 });
 
@@ -154,7 +155,43 @@ it('writes an invoice without exchange rate, deal or creator as empty cells', fu
         ->and($row[18])->toBe('')
         ->and($row[19])->toBe('')
         ->and($row[20])->toBe('')
-        ->and($row[21])->toBe('');
+        ->and($row[21])->toBe('')
+        ->and($row[22])->toBe('')
+        ->and($row[23])->toBe('');
+});
+
+it('writes a company-only invoice with empty contact cells', function () {
+    $globex = Company::factory()->create(['organization_id' => $this->org->id, 'name' => 'Globex SA']);
+    $this->invoiceA->update(['company_id' => $globex->id, 'contact_id' => null]);
+
+    $row = ($this->writer)()->invoiceRow(($this->loadInvoice)($this->invoiceA), ExportFormat::Csv);
+
+    expect($row[14])->toBe('')
+        ->and($row[15])->toBe('')
+        ->and($row[16])->toBe('')
+        ->and($row[19])->toBe($globex->id)
+        ->and($row[20])->toBe('Globex SA');
+});
+
+it('neutralises a formula in the company name in a CSV and keeps it as text in an xlsx', function () {
+    $formula = '=HYPERLINK("http://evil.test","x")';
+    $company = Company::factory()->create(['organization_id' => $this->org->id, 'name' => $formula]);
+    $this->invoiceA->update(['company_id' => $company->id]);
+
+    $zipPath = tempnam(sys_get_temp_dir(), 'invoice-export').'.zip';
+    $xlsxPath = tempnam(sys_get_temp_dir(), 'invoice-export').'.xlsx';
+    $chunks = ($this->invoices)([$this->invoiceA]);
+
+    ($this->writer)()->write($zipPath, ExportFormat::Csv, $chunks, ($this->payments)([]));
+    ($this->writer)()->write($xlsxPath, ExportFormat::Xlsx, $chunks, ($this->payments)([]));
+
+    $csv = ($this->zipRows)($zipPath, InvoiceExportWriter::INVOICES_CSV);
+    $xlsx = TextPreservingExcelReader::create($xlsxPath, 'xlsx')->fromSheetName('Invoices')->getRows()->all();
+    unlink($zipPath);
+    unlink($xlsxPath);
+
+    expect($csv[0]['company'])->toBe("'".$formula)
+        ->and($xlsx[0]['company'])->toBe($formula);
 });
 
 it('writes an empty cell for a missing payment term', function () {
@@ -281,8 +318,8 @@ it('never shifts the calendar dates into the timezone of the organization', func
 it('writes the timestamps in the timezone of the organization', function () {
     $invoice = ($this->loadInvoice)($this->invoiceA);
 
-    expect(($this->writer)('Pacific/Auckland')->invoiceRow($invoice, ExportFormat::Csv)[22])->toBe('11-11-2026 11:30')
-        ->and(($this->writer)('UTC')->invoiceRow($invoice, ExportFormat::Csv)[22])->toBe('10-11-2026 22:30');
+    expect(($this->writer)('Pacific/Auckland')->invoiceRow($invoice, ExportFormat::Csv)[24])->toBe('11-11-2026 11:30')
+        ->and(($this->writer)('UTC')->invoiceRow($invoice, ExportFormat::Csv)[24])->toBe('10-11-2026 22:30');
 });
 
 it('writes the payment and the refund rows with a positive amount and the currency of the invoice', function () {
@@ -381,7 +418,7 @@ it('keeps both header rows when there is nothing to write, in the ZIP and in the
         ->and($xlsxCount)->toBe(0)
         ->and($invoiceLines)->toHaveCount(1)
         ->and($paymentLines)->toHaveCount(1)
-        ->and($invoiceHeader)->toHaveCount(24)
+        ->and($invoiceHeader)->toHaveCount(26)
         ->and($paymentHeader)->toHaveCount(11);
 });
 
@@ -468,8 +505,8 @@ it('exports the stored per-line tax, never a tax recomputed on the subtotal', fu
 it('writes the tax exempt note, an empty cell when there is none', function () {
     $this->invoiceA->forceFill(['tax_exempt_note' => 'TVA non applicable, art. 293 B du CGI'])->saveQuietly();
 
-    expect(($this->writer)()->invoiceRow(($this->loadInvoice)($this->invoiceA), ExportFormat::Csv)[21])->toBe('TVA non applicable, art. 293 B du CGI')
-        ->and(($this->writer)()->invoiceRow(($this->loadInvoice)($this->invoiceB), ExportFormat::Csv)[21])->toBe('');
+    expect(($this->writer)()->invoiceRow(($this->loadInvoice)($this->invoiceA), ExportFormat::Csv)[23])->toBe('TVA non applicable, art. 293 B du CGI')
+        ->and(($this->writer)()->invoiceRow(($this->loadInvoice)($this->invoiceB), ExportFormat::Csv)[23])->toBe('');
 });
 
 it('keeps a line break of the tax exempt note in the ZIP and in the xlsx', function () {

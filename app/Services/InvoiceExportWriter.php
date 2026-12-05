@@ -53,6 +53,8 @@ class InvoiceExportWriter
         'contact email',
         'deal id',
         'deal',
+        'company id',
+        'company',
         'created by',
         'notes',
         'tax exempt note',
@@ -100,8 +102,8 @@ class InvoiceExportWriter
     }
 
     /**
-     * The cells of one invoice, in the order of `invoiceHeaders()`. The invoice needs its `contact` (a deleted one too),
-     * `deal` and `creator` relations loaded, and must be read with `Invoice::withHomeAmount()`; otherwise the home amount
+     * The cells of one invoice, in the order of `invoiceHeaders()`. The invoice needs its `contact` and `company` (a deleted
+     * one too), `deal` and `creator` relations loaded, and must be read with `Invoice::withHomeAmount()`; otherwise the home amount
      * cell is empty. A draft has no home amount either.
      *
      * @return array<int, string|int|float>
@@ -123,11 +125,13 @@ class InvoiceExportWriter
             (string) $invoice->issued_at?->format(ImportCellParser::DATE_FORMAT),
             (string) $invoice->due_at?->format(ImportCellParser::DATE_FORMAT),
             (string) $invoice->paid_at?->format(ImportCellParser::DATE_FORMAT),
-            (int) $invoice->contact_id,
+            $invoice->contact_id === null ? '' : (int) $invoice->contact_id,
             (string) $invoice->contact?->name,
             (string) $invoice->contact?->email,
             $invoice->deal_id === null ? '' : (int) $invoice->deal_id,
             (string) $invoice->deal?->title,
+            $invoice->company_id === null ? '' : (int) $invoice->company_id,
+            (string) $invoice->company?->name,
             (string) $invoice->creator?->email,
             (string) $invoice->notes,
             (string) $invoice->tax_exempt_note,

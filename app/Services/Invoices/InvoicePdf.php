@@ -13,11 +13,11 @@ use Barryvdh\DomPDF\PDF;
 final class InvoicePdf
 {
     /**
-     * The caller must run inside the invoice's tenant context (the lines and the contact are tenant-scoped).
+     * The caller must run inside the invoice's tenant context (the lines, the contact and the company are tenant-scoped).
      */
     public static function make(Invoice $invoice): PDF
     {
-        $invoice->load(['contact', 'deal.pipelineStage', 'organization', 'lines']);
+        $invoice->load(['contact', 'company', 'deal.pipelineStage', 'organization', 'lines']);
 
         return PdfFactory::loadView('pdf.invoice', [
             'invoice' => $invoice,

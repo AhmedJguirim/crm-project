@@ -3,7 +3,9 @@
 use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
 use App\Enums\ReportPeriodPreset;
+use App\Models\Company;
 use App\Models\Contact;
+use App\Models\Deal;
 use App\Models\User;
 use App\Services\Reports\RevenueByClient;
 use App\Support\Reports\ReportPeriod;
@@ -210,6 +212,96 @@ test('the number of queries does not depend on the number of clients', function 
     foreach (range(1, 20) as $n) {
         $contact = Contact::factory()->create(['organization_id' => $this->money->org->id, 'name' => 'Extra '.$n]);
         $invoice = $this->money->invoice('Z'.$n, $contact, $n % 2 === 0 ? $this->money->deal('Extra deal '.$n, $this->money->companies['Northwind']) : null, $this->money->alice, InvoiceStatus::Paid, '100', '100');
+        $this->money->ledger($invoice, '100', '2026-10-05');
+    }
+
+    expect($count())->toBe($before);
+});
+
+test('the billed company decides the client, even when the contact has two companies', function () {
+    [$alice, $org] = ($this->freshOrg)();
+    $globex = Company::factory()->create(['organization_id' => $org->id, 'name' => 'Globex']);
+    $initech = Company::factory()->create(['organization_id' => $org->id, 'name' => 'Initech']);
+    $ivan = Contact::factory()->create(['organization_id' => $org->id, 'name' => 'Ivan Petrov']);
+    $ivan->companies()->attach([$globex->id, $initech->id]);
+
+    $invoice = $this->money->invoice('A', $ivan, null, $alice, InvoiceStatus::Paid, '300', '300', $org);
+    $invoice->update(['company_id' => $globex->id]);
+    $this->money->ledger($invoice, '300', '2026-10-05');
+
+    $rows = ($this->thisMonth)();
+
+    expect($rows['company-'.$globex->id])->toMatchArray(['client' => 'Globex', 'kind' => 'Company', 'collected' => 300.0])
+        ->and($rows)->not->toHaveKey('contact-'.$ivan->id);
+});
+
+test('the billed company wins over the deal company', function () {
+    [$alice, $org] = ($this->freshOrg)();
+    $globex = Company::factory()->create(['organization_id' => $org->id, 'name' => 'Globex']);
+    $initech = Company::factory()->create(['organization_id' => $org->id, 'name' => 'Initech']);
+    $ivan = Contact::factory()->create(['organization_id' => $org->id, 'name' => 'Ivan Petrov']);
+    $ivan->companies()->attach([$globex->id, $initech->id]);
+    $deal = Deal::factory()->create(['organization_id' => $org->id, 'title' => 'Initech deal', 'company_id' => $initech->id, 'created_by' => $alice->id]);
+
+    $invoice = $this->money->invoice('B', $ivan, $deal, $alice, InvoiceStatus::Paid, '200', '200', $org);
+    $invoice->update(['company_id' => $globex->id]);
+    $this->money->ledger($invoice, '200', '2026-10-05');
+
+    $rows = ($this->thisMonth)();
+
+    expect($rows['company-'.$globex->id]['collected'])->toBe(200.0)
+        ->and($rows)->not->toHaveKey('company-'.$initech->id);
+});
+
+test('a company-only invoice counts for its company, collected and owed together', function () {
+    [$alice, $org] = ($this->freshOrg)();
+    $globex = Company::factory()->create(['organization_id' => $org->id, 'name' => 'Globex']);
+    $contact = Contact::factory()->create(['organization_id' => $org->id, 'name' => 'Temp Contact']);
+
+    $paid = $this->money->invoice('C', $contact, null, $alice, InvoiceStatus::Paid, '100', '100', $org);
+    $paid->update(['company_id' => $globex->id, 'contact_id' => null]);
+    $this->money->ledger($paid, '100', '2026-10-05');
+
+    $sent = $this->money->invoice('D', $contact, null, $alice, InvoiceStatus::Sent, '500', '0', $org);
+    $sent->update(['company_id' => $globex->id, 'contact_id' => null]);
+
+    $rows = ($this->thisMonth)();
+
+    expect($rows['company-'.$globex->id])->toMatchArray(['collected' => 100.0, 'outstanding' => 500.0])
+        ->and($rows['total'])->toMatchArray(['collected' => 100.0, 'outstanding' => 500.0]);
+});
+
+test('a deleted billed company keeps its row', function () {
+    [$alice, $org] = ($this->freshOrg)();
+    $hooli = Company::factory()->create(['organization_id' => $org->id, 'name' => 'Hooli']);
+    $contact = Contact::factory()->create(['organization_id' => $org->id, 'name' => 'Temp Contact']);
+
+    $invoice = $this->money->invoice('E', $contact, null, $alice, InvoiceStatus::Paid, '50', '50', $org);
+    $invoice->update(['company_id' => $hooli->id, 'contact_id' => null]);
+    $this->money->ledger($invoice, '50', '2026-10-05');
+    $hooli->delete();
+
+    expect(($this->thisMonth)()['company-'.$hooli->id])->toMatchArray(['client' => 'Hooli (deleted)', 'kind' => 'Company']);
+});
+
+test('company-only invoices do not add queries', function () {
+    $count = function (): int {
+        $queries = 0;
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+        ($this->thisMonth)();
+
+        return $queries;
+    };
+
+    $before = $count();
+
+    foreach (range(1, 20) as $n) {
+        $company = Company::factory()->create(['organization_id' => $this->money->org->id, 'name' => 'Extra co '.$n]);
+        $contact = Contact::factory()->create(['organization_id' => $this->money->org->id, 'name' => 'Temp '.$n]);
+        $invoice = $this->money->invoice('Y'.$n, $contact, null, $this->money->alice, InvoiceStatus::Paid, '100', '100');
+        $invoice->update(['company_id' => $company->id, 'contact_id' => null]);
         $this->money->ledger($invoice, '100', '2026-10-05');
     }
 

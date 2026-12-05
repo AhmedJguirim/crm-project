@@ -17,6 +17,7 @@ use Livewire\Livewire;
  */
 
 const BILL_TO_COMPANY_MESSAGE = 'Pick a company from the list.';
+const BILL_TO_BILLED_PARTY_MESSAGE = 'Pick a contact, or a company in "Bill to".';
 const BILL_TO_PAIR_MESSAGE = 'This contact isn\'t linked to the selected company. Pick one of its contacts or clear "Bill to".';
 
 beforeEach(function () {
@@ -155,3 +156,26 @@ test('junk ids as the company never reach a query', function (mixed $junk) {
     expect($page->errors()->has('data.company_id'))->toBeTrue()
         ->and(Invoice::query()->count())->toBe(0);
 })->with(['text' => 'abc', 'padded' => ' 5', 'overflow' => '9223372036854775808', 'negative' => '-1']);
+
+test('forging a company on a Sent contact-only invoice does not make the contact optional', function () {
+    $invoice = ($this->invoiceFor)(null, $this->zoe, InvoiceStatus::Sent);
+
+    $page = Livewire::test(EditInvoice::class, ['record' => $invoice->id])
+        ->set('data.company_id', $this->globex->id)
+        ->set('data.contact_id', null)
+        ->call('save');
+
+    expect($page->errors()->get('data.contact_id'))->toContain(BILL_TO_BILLED_PARTY_MESSAGE)
+        ->and($invoice->fresh())->company_id->toBeNull()->contact_id->toBe($this->zoe->id);
+});
+
+test('a forged company with no contact on create is a form error, never a 500', function (string $company) {
+    $page = Livewire::test(CreateInvoice::class)
+        ->set('data.contact_id', null)
+        ->set('data.company_id', $this->{$company}->id)
+        ->set('data.lines', [invoiceLineState()])
+        ->call('create');
+
+    expect($page->errors()->get('data.company_id'))->toContain(BILL_TO_COMPANY_MESSAGE)
+        ->and(Invoice::query()->count())->toBe(0);
+})->with(['other organization' => 'umbrella', 'deleted' => 'oldCo']);

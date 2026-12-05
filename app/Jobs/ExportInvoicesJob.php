@@ -87,6 +87,7 @@ class ExportInvoicesJob implements HasImportExportSlot, ShouldQueue
                 ->withHomeAmount($homeCurrency)
                 ->with([
                     'contact' => fn (BelongsTo $query) => $query->withTrashed(),
+                    'company',
                     'deal',
                     'creator',
                 ])
