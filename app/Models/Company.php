@@ -37,6 +37,12 @@ class Company extends Model
     use PreventsForceDeletion;
     use SoftDeletes;
 
+    /** The longest billing email, as long as the column. */
+    public const BILLING_EMAIL_MAX_LENGTH = 254;
+
+    /** The rules of a billing email besides its length: one bare address, no display name, no list. */
+    public const BILLING_EMAIL_RULES = ['email:rfc', 'not_regex:/[\s,;<>]/'];
+
     protected $fillable = [
         'organization_id',
         'company_type_id',

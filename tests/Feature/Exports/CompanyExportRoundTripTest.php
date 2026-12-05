@@ -27,6 +27,7 @@ function companyRoundTripSnapshot(Company $company): array
         'website' => $company->website,
         'type' => $company->companyType?->name,
         'phone' => $company->phone,
+        'billing_email' => $company->billing_email,
         'industry' => $company->industry,
         'employees' => $company->employees,
         'annual_revenue' => $company->annual_revenue,
@@ -74,6 +75,10 @@ beforeEach(function () {
 
         return DatabaseNotification::where('notifiable_id', $this->user->id)->sole();
     };
+
+    $companies = Company::forOrganization($this->org->id)->orderBy('id')->take(2)->get();
+    $companies[0]->update(['billing_email' => 'ap@first.test']);
+    $companies[1]->update(['billing_email' => 'billing@second.test']);
 
     $this->richCompany = fn (): Company => Company::forOrganization($this->org->id)->where('name', 'TechCorp Solutions')->firstOrFail();
 });
@@ -134,6 +139,20 @@ it('gives back an unowned company as unowned, and fails the same rows again from
     expect($second->data['body'])->toContain('Imported: 0 | Failed: '.($total - 2))
         ->and($errors($secondFailed))->toBe($firstErrors)
         ->and($firstErrors)->toHaveCount($total - 2);
+})->with(['xlsx', 'csv']);
+
+it('imports the billing emails back unchanged in update only', function (string $format) {
+    $snapshots = fn (): array => Company::forOrganization($this->org->id)->orderBy('id')->get()->mapWithKeys(fn (Company $company): array => [$company->id => companyRoundTripSnapshot($company)])->all();
+    $before = $snapshots();
+    $file = ($this->exportAll)($format);
+    Storage::disk('local')->put("company-imports/billing.{$format}", $file);
+    DatabaseNotification::query()->delete();
+
+    ProcessCompanyImportJob::dispatchSync("company-imports/billing.{$format}", $this->org->id, $this->user->id, ImportMode::UpdateOnly);
+
+    expect(collect($before)->pluck('billing_email')->filter()->values()->all())->toBe(['ap@first.test', 'billing@second.test'])
+        ->and(DatabaseNotification::where('notifiable_id', $this->user->id)->sole()->data['body'])->toStartWith('Created: 0 | Updated: '.count($before).' | Failed: 0')
+        ->and($snapshots())->toEqual($before);
 })->with(['xlsx', 'csv']);
 
 it('gives back a company whose name starts with an equals sign', function (string $format) {

@@ -70,6 +70,11 @@ it('refuses an invalid value and creates nothing', function (string $column, str
     'revenue not a number' => ['annual revenue', 'lots'],
     'website without a host' => ['website', 'not a website'],
     'phone too long' => ['phone', str_repeat('1', 51)],
+    'billing email without an address' => ['billing email', 'not-an-email'],
+    'billing email list with ;' => ['billing email', 'a@nova.test; b@nova.test'],
+    'billing email list with a comma' => ['billing email', 'a@nova.test,b@nova.test'],
+    'billing email with a display name' => ['billing email', 'Billing <b@nova.test>'],
+    'billing email too long' => ['billing email', str_repeat('a', 250).'@x.io'],
     'city too long' => ['city', str_repeat('a', 256)],
 ]);
 
@@ -156,6 +161,37 @@ it('stores the name and website trimmed, and the notes as typed', function () {
         ->and($nova->notes)->toBe("  Key account\nVIP ");
 });
 
+it('stores the billing email trimmed and in lowercase, and nothing for a blank cell', function (string $cell, ?string $stored) {
+    $result = ($this->importRow)(['name' => 'Nova', 'billing email' => $cell]);
+
+    expect($result['success'])->toBeTrue()
+        ->and(($this->companyNamed)('Nova')->billing_email)->toBe($stored)
+        ->and(($this->companyNamed)('Nova')->address_id)->toBeNull();
+})->with([
+    'padded and mixed case' => ['  Billing@Nova.TEST  ', 'billing@nova.test'],
+    'blank' => ['', null],
+    'only spaces' => ['   ', null],
+]);
+
+it('accepts a billing email of the maximum length and refuses one more', function () {
+    $max = str_repeat('a', 64).'@'.str_repeat('b', 62).'.'.str_repeat('c', 62).'.'.str_repeat('d', 60).'.io';
+
+    expect(strlen($max))->toBe(Company::BILLING_EMAIL_MAX_LENGTH)
+        ->and(($this->importRow)(['name' => 'Nova', 'billing email' => $max])['success'])->toBeTrue()
+        ->and(($this->companyNamed)('Nova')->billing_email)->toBe($max)
+        ->and(($this->importRow)(['name' => 'Zeta', 'billing email' => 'e'.$max])['success'])->toBeFalse()
+        ->and(($this->importRow)(['name' => 'Next', 'billing email' => 'next@nova.test'])['success'])->toBeTrue();
+});
+
+it('a hostile billing email cannot add a mail header', function () {
+    $cell = "a@nova.test\r\nBcc: c@evil.test";
+    $result = ($this->importRow)(['name' => 'Nova', 'billing email' => $cell]);
+
+    expect($result['success'])->toBeFalse()
+        ->and($result['error'])->toStartWith("Invalid value for field 'billing email':")
+        ->and(($this->companyNamed)('Nova'))->toBeNull();
+});
+
 it('reads European numbers only in a ; file', function () {
     $european = new CompanyImportService($this->org->id, new CsvDialect(';'));
 
@@ -176,6 +212,11 @@ describe('headers', function () {
     it('matches the columns ignoring case and spaces, and the custom fields by name', function () {
         expect($this->service->canonicalHeaders([' Name ', 'WEBSITE', 'Annual Revenue', ' vat number', 'Shoe size', '_ROW_NUMBER']))
             ->toBe(['name', 'website', 'annual revenue', 'VAT Number', 'Shoe size', '_row_number']);
+    });
+
+    it('matches the billing email header ignoring case and spaces, and does not list it as ignored', function () {
+        expect($this->service->canonicalHeaders([' Billing Email ', 'name']))->toBe(['billing email', 'name'])
+            ->and($this->service->ignoredColumns([' Billing Email ', 'name']))->toBe([]);
     });
 
     it('matches the id column ignoring case and spaces, and does not list it as ignored', function () {

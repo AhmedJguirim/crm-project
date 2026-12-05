@@ -62,6 +62,7 @@ class CompanyImportTemplate
             'acme.com',
             $this->importService->companyTypes()->first()?->name ?? '',
             '+1 555 0100',
+            'billing@acme.com',
             CompanyIndustry::Software->getLabel(),
             50,
             1000000,

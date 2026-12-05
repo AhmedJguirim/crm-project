@@ -97,6 +97,38 @@ it('clears with a dash', function () {
         ->and(($this->addressOf)($this->initech)->city)->toBe('Paris');
 });
 
+it('sets, keeps and clears the billing email', function () {
+    $this->initech->update(['billing_email' => 'old@initech.test']);
+
+    ($this->update)("name,website,billing email\nInitech,initech.com,New@Initech.TEST\n");
+    expect(($this->fresh)($this->initech)->billing_email)->toBe('new@initech.test');
+
+    ($this->update)("name,website,billing email\nInitech,initech.com,\n");
+    expect(($this->fresh)($this->initech)->billing_email)->toBe('new@initech.test');
+
+    ($this->update)("name,website,billing email\nInitech,initech.com,-\n");
+    expect(($this->fresh)($this->initech)->billing_email)->toBeNull();
+});
+
+it('changes nothing of a row with an invalid billing email', function () {
+    $this->initech->update(['billing_email' => 'old@initech.test', 'phone' => '+33 1']);
+
+    $notification = ($this->update)("name,website,phone,billing email\nInitech,initech.com,+33 2,a@x.test;b@x.test\n");
+
+    expect($notification->data['body'])->toContain("Row 1: Invalid value for field 'billing email': a@x.test;b@x.test")
+        ->and(($this->fresh)($this->initech)->billing_email)->toBe('old@initech.test')
+        ->and(($this->fresh)($this->initech)->phone)->toBe('+33 1');
+});
+
+it('creates a company with a billing email in create and update, and refuses a dash on creation', function () {
+    ($this->upsert)("name,website,billing email\nNova,nova.io,  Bill@Nova.TEST \n");
+    $notification = ($this->upsert)("name,website,billing email\nZeta,zeta.io,-\n");
+
+    expect(Company::withoutGlobalScope('organization')->where('name', 'Nova')->first()->billing_email)->toBe('bill@nova.test')
+        ->and($notification->data['body'])->toContain("Row 1: Invalid value for field 'billing email': -")
+        ->and(Company::withoutGlobalScope('organization')->where('name', 'Zeta')->exists())->toBeFalse();
+});
+
 it('never changes the name and website of a company found by them', function () {
     ($this->update)("name,website\nINITECH,https://www.initech.com/about\n");
 

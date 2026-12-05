@@ -248,7 +248,7 @@ describe('companies', function () {
     });
 
     it('keeps the owner out of the detail columns', function () {
-        expect(CompanyImportService::COLUMNS)->toBe(['name', 'website', 'type', 'phone', 'industry', 'employees', 'annual revenue', 'street', 'city', 'zip', 'country', 'notes', 'owner']);
+        expect(CompanyImportService::COLUMNS)->toBe(['name', 'website', 'type', 'phone', 'billing email', 'industry', 'employees', 'annual revenue', 'street', 'city', 'zip', 'country', 'notes', 'owner']);
     });
 });
 
@@ -276,7 +276,7 @@ describe('exports', function () {
         $company = Company::query()->withCount('contacts')->with(['address', 'companyTypeWithTrashed', 'owner'])->findOrFail($company->id);
         $writer = new CompanyExportWriter(collect());
 
-        expect($writer->headers())->toBe(['id', 'name', 'website', 'type', 'phone', 'industry', 'employees', 'annual revenue', 'street', 'city', 'zip', 'country', 'notes', 'owner', 'contacts'])
-            ->and($writer->row($company, ExportFormat::Csv)[13])->toBe('bob@example.com');
+        expect($writer->headers())->toBe(['id', 'name', 'website', 'type', 'phone', 'billing email', 'industry', 'employees', 'annual revenue', 'street', 'city', 'zip', 'country', 'notes', 'owner', 'contacts'])
+            ->and($writer->row($company, ExportFormat::Csv)[14])->toBe('bob@example.com');
     });
 });

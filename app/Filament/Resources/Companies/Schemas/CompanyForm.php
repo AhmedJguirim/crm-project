@@ -95,9 +95,9 @@ class CompanyForm
                         TextInput::make('billing_email')
                             ->label('Billing email')
                             ->email()
-                            ->maxLength(254)
+                            ->maxLength(Company::BILLING_EMAIL_MAX_LENGTH)
                             ->mutateStateForValidationUsing(fn (mixed $state): mixed => is_string($state) ? mb_strtolower(trim($state)) : $state)
-                            ->rules(['email:rfc', 'not_regex:/[\s,;<>]/'])
+                            ->rules(Company::BILLING_EMAIL_RULES)
                             ->validationMessages(['not_regex' => 'Enter one email address.'])
                             ->helperText('Invoices billed to this company are sent here when they have no contact with an email.'),
 

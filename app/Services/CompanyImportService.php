@@ -16,6 +16,7 @@ use App\Support\CsvDialect;
 use App\Support\MergedRecordText;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 
 /**
  * Reads the rows of a companies import file and creates or updates the companies, as the mode says. In "create only"
@@ -30,7 +31,7 @@ class CompanyImportService
     public const COLUMNS = ['name', 'website', ...self::DETAIL_COLUMNS, ImportOwnerResolver::COLUMN];
 
     /** The columns that fill the details of a company: the cells after its name and website, without the owner. */
-    private const DETAIL_COLUMNS = ['type', 'phone', 'industry', 'employees', 'annual revenue', 'street', 'city', 'zip', 'country', 'notes'];
+    private const DETAIL_COLUMNS = ['type', 'phone', 'billing email', 'industry', 'employees', 'annual revenue', 'street', 'city', 'zip', 'country', 'notes'];
 
     /** The record id column of an exported file; read by the update modes of the import. */
     public const ID_COLUMN = ContactImportService::ID_COLUMN;
@@ -448,6 +449,7 @@ class CompanyImportService
             match ($column) {
                 'type' => $attributes['company_type_id'] = $value,
                 'phone' => $attributes['phone'] = $value,
+                'billing email' => $attributes['billing_email'] = $value,
                 'industry' => $attributes['industry'] = $value,
                 'employees' => $attributes['employees'] = $value,
                 'annual revenue' => $attributes['annual_revenue'] = $value,
@@ -618,6 +620,7 @@ class CompanyImportService
             match ($column) {
                 'type' => $attributes['company_type_id'] = $value,
                 'phone' => $attributes['phone'] = $value,
+                'billing email' => $attributes['billing_email'] = $value,
                 'industry' => $attributes['industry'] = $value,
                 'employees' => $attributes['employees'] = $value,
                 'annual revenue' => $attributes['annual_revenue'] = $value,
@@ -657,12 +660,25 @@ class CompanyImportService
         return match ($column) {
             'type' => $this->companyTypeIds()[mb_strtolower($trimmed)] ?? null,
             'phone' => mb_strlen($trimmed) <= self::PHONE_MAX_LENGTH ? $trimmed : null,
+            'billing email' => $this->billingEmail($trimmed),
             'industry' => $this->parser->enumFromCell(CompanyIndustry::class, $trimmed),
             'employees' => $this->parser->parseEmployees($trimmed),
             'annual revenue' => $this->parser->parseAnnualRevenue($trimmed),
             'notes' => $raw,
             default => mb_strlen($trimmed) <= self::TEXT_MAX_LENGTH ? $trimmed : null,
         };
+    }
+
+    /**
+     * A billing email cell in lowercase, or null when it is not one bare valid address (same rules as the company form).
+     */
+    private function billingEmail(string $trimmed): ?string
+    {
+        $lower = mb_strtolower($trimmed);
+
+        $rules = ['max:'.Company::BILLING_EMAIL_MAX_LENGTH, ...Company::BILLING_EMAIL_RULES];
+
+        return Validator::make(['billing email' => $lower], ['billing email' => $rules])->passes() ? $lower : null;
     }
 
     /**

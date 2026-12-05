@@ -40,6 +40,7 @@ beforeEach(function () {
         'website' => 'https://www.acme.com',
         'company_type_id' => $this->type->id,
         'phone' => '+33 1 23 45 67 89',
+        'billing_email' => 'billing@acme.test',
         'industry' => CompanyIndustry::Software,
         'employees' => 120,
         'annual_revenue' => '1500000.50',
@@ -66,14 +67,22 @@ beforeEach(function () {
 });
 
 it('names the columns like the import, then contacts, then the custom fields', function () {
-    expect(($this->writer)()->headers())->toBe(['id', 'name', 'website', 'type', 'phone', 'industry', 'employees', 'annual revenue', 'street', 'city', 'zip', 'country', 'notes', 'owner', 'contacts', 'Funding', 'Specialties', 'Founded', 'Headcount band']);
+    expect(($this->writer)()->headers())->toBe(['id', 'name', 'website', 'type', 'phone', 'billing email', 'industry', 'employees', 'annual revenue', 'street', 'city', 'zip', 'country', 'notes', 'owner', 'contacts', 'Funding', 'Specialties', 'Founded', 'Headcount band']);
 });
 
 it('writes the cells of a company as numbers in an xlsx', function () {
     expect(($this->writer)()->row(($this->load)($this->acme), ExportFormat::Xlsx))->toBe([
-        $this->acme->id, 'Acme Corp', 'https://www.acme.com', 'Client', '+33 1 23 45 67 89', 'Software', 120, 1500000.5,
+        $this->acme->id, 'Acme Corp', 'https://www.acme.com', 'Client', '+33 1 23 45 67 89', 'billing@acme.test', 'Software', 120, 1500000.5,
         '1 Main St', 'Lyon', '69001', 'France', "Line 1\nLine 2", '', 2, 'Series A', 'PHP; Vue', '04-05-2019', 2.5,
     ]);
+});
+
+it('writes the billing email at index 5, empty when the company has none', function () {
+    $bare = Company::factory()->create(['organization_id' => $this->org->id, 'name' => 'Bare', 'billing_email' => null, 'custom_field_values' => []]);
+
+    expect(($this->writer)()->headers()[5])->toBe('billing email')
+        ->and(($this->writer)()->row(($this->load)($this->acme), ExportFormat::Xlsx)[5])->toBe('billing@acme.test')
+        ->and(($this->writer)()->row(($this->load)($bare), ExportFormat::Xlsx)[5])->toBe('');
 });
 
 it('writes the numbers as text in a csv', function () {
@@ -81,16 +90,16 @@ it('writes the numbers as text in a csv', function () {
 
     expect($row[0])->toBe($this->acme->id)
         ->and($row[1])->toBe('Acme Corp')
-        ->and($row[6])->toBe('120')
-        ->and($row[7])->toBe('1500000.5')
-        ->and($row[14])->toBe(2)
-        ->and($row[18])->toBe('2.5');
+        ->and($row[7])->toBe('120')
+        ->and($row[8])->toBe('1500000.5')
+        ->and($row[15])->toBe(2)
+        ->and($row[19])->toBe('2.5');
 });
 
 it('writes a whole annual revenue without decimals in a csv', function () {
     $this->acme->update(['annual_revenue' => '1500000.00']);
 
-    expect(($this->writer)()->row(($this->load)($this->acme), ExportFormat::Csv)[7])->toBe('1500000');
+    expect(($this->writer)()->row(($this->load)($this->acme), ExportFormat::Csv)[8])->toBe('1500000');
 });
 
 it('writes empty cells for a company with little data', function () {
@@ -98,7 +107,7 @@ it('writes empty cells for a company with little data', function () {
 
     $row = ($this->writer)()->row(($this->load)($bare), ExportFormat::Xlsx);
 
-    expect($row)->toBe([$bare->id, 'Bare', '', '', '', '', '', '', '', '', '', '', '', '', 0, '', '', '', '']);
+    expect($row)->toBe([$bare->id, 'Bare', '', '', '', '', '', '', '', '', '', '', '', '', '', 0, '', '', '', '']);
 });
 
 it('keeps the plain name of a deleted type', function () {
@@ -110,18 +119,20 @@ it('keeps the plain name of a deleted type', function () {
 it('reads a deleted address as none', function () {
     $this->acme->address->delete();
 
-    expect(array_slice(($this->writer)()->row(($this->load)($this->acme), ExportFormat::Xlsx), 8, 4))->toBe(['', '', '', '']);
+    expect(array_slice(($this->writer)()->row(($this->load)($this->acme), ExportFormat::Xlsx), 9, 4))->toBe(['', '', '', '']);
 });
 
 it('keeps a text that starts like a formula safe', function () {
-    $tricky = Company::factory()->create(['organization_id' => $this->org->id, 'name' => '=1+1', 'notes' => '@home', 'custom_field_values' => []]);
+    $tricky = Company::factory()->create(['organization_id' => $this->org->id, 'name' => '=1+1', 'billing_email' => '=cmd@acme.test', 'notes' => '@home', 'custom_field_values' => []]);
 
     $csv = ($this->writer)()->row(($this->load)($tricky), ExportFormat::Csv);
     $xlsx = ($this->writer)()->row(($this->load)($tricky), ExportFormat::Xlsx);
 
     expect($csv[1])->toBe("'=1+1")
-        ->and($csv[12])->toBe("'@home")
+        ->and($csv[5])->toBe("'=cmd@acme.test")
+        ->and($csv[13])->toBe("'@home")
         ->and($xlsx[1])->toBe('=1+1')
+        ->and($xlsx[5])->toBe('=cmd@acme.test')
         ->and(($this->writer)()->headers(ExportFormat::Csv)[1])->toBe('name');
 });
 
@@ -141,7 +152,7 @@ it('writes the header and the companies of every chunk to an xlsx and a csv', fu
         ->and(array_map('strval', array_column($rows, 0)))->toBe(['id', (string) $this->acme->id, (string) $other->id]);
 
     if ($format === ExportFormat::Csv) {
-        expect($contents)->toStartWith("\xEF\xBB\xBFid,name,website,type,phone,industry,employees,");
+        expect($contents)->toStartWith("\xEF\xBB\xBFid,name,website,type,phone,\"billing email\",industry,employees,");
     }
 })->with([ExportFormat::Xlsx, ExportFormat::Csv]);
 

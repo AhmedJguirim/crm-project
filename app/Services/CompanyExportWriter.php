@@ -48,6 +48,7 @@ class CompanyExportWriter
             (string) $company->website,
             (string) $company->companyTypeWithTrashed?->name,
             (string) $company->phone,
+            (string) $company->billing_email,
             (string) $company->industry?->getLabel(),
             $company->employees === null ? '' : ExportCells::number($company->employees, $format),
             $company->annual_revenue === null ? '' : ExportCells::number($company->annual_revenue, $format),
