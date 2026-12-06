@@ -1003,6 +1003,7 @@ class ContactImportService
     /**
      * The values a new company gets from the company columns of the row, or the error that fails the row. Only used
      * when the row creates the company, so a row linking an existing company never fails on these columns.
+     * A required company field without a value fails the row.
      *
      * @param  array<string, string>  $row
      * @return array{attributes: array<string, mixed>, address: ?array<string, string>, error: ?string}
@@ -1040,6 +1041,10 @@ class ContactImportService
             $rawValue = $row[$column] ?? null;
 
             if (blank($rawValue) || ($field->type === 'multiselect' && $this->parser->splitMultiValue($rawValue) === [])) {
+                if ($field->required) {
+                    return $this->companyDetailsError("Missing value for required field '{$column}'.");
+                }
+
                 continue;
             }
 

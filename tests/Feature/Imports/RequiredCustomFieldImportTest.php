@@ -190,3 +190,64 @@ it('puts the reason in the import notification', function () {
         ->and(($this->contactNamed)('Yan'))->not->toBeNull()
         ->and(($this->contactNamed)('Zoe'))->toBeNull();
 });
+
+describe('a company created by a contact import', function () {
+    it('fails the row without the required company value, in every mode', function (ImportMode $mode, array $extra) {
+        $ann = ($this->ann)([$this->sector->key => 'Retail']);
+        $row = $mode === ImportMode::UpdateOnly
+            ? ['name' => 'Ann', 'email' => 'ann@example.test', 'Sector' => 'Retail', 'company' => 'Nova']
+            : ['name' => 'Zoe', 'email' => 'zoe@example.test', 'Sector' => 'Retail', 'company' => 'Nova'];
+
+        $result = ($this->contactImport)([...$row, ...$extra], $mode);
+
+        expect($result)->toBe(['success' => false, 'error' => "Missing value for required field 'company: Tier'."])
+            ->and(($this->companyNamed)('Nova'))->toBeNull()
+            ->and(($this->contactNamed)('Zoe'))->toBeNull()
+            ->and(($this->freshValues)($ann))->toEqual([$this->sector->key => 'Retail'])
+            ->and($ann->companies()->count())->toBe(0);
+    })->with([
+        'create only, no column' => [ImportMode::CreateOnly, []],
+        'create and update, blank cell' => [ImportMode::CreateAndUpdate, ['company: Tier' => '   ']],
+        'update only, empty cell' => [ImportMode::UpdateOnly, ['company: Tier' => '']],
+    ]);
+
+    it('fails the row when a required company multiselect splits to nothing', function () {
+        CompanyCustomField::factory()->required()->create(['organization_id' => $this->org->id, 'name' => 'Labels', 'type' => 'multiselect', 'unique' => false, 'order' => 2, 'options' => [['label' => 'Red', 'value' => 'red']]]);
+
+        $result = ($this->contactImport)(['name' => 'Zoe', 'email' => 'zoe@example.test', 'Sector' => 'Retail', 'company' => 'Nova', 'company: Tier' => 'Option 1', 'company: Labels' => ' ; '], ImportMode::CreateOnly);
+
+        expect($result)->toBe(['success' => false, 'error' => "Missing value for required field 'company: Labels'."])
+            ->and(($this->companyNamed)('Nova'))->toBeNull()
+            ->and(($this->contactNamed)('Zoe'))->toBeNull();
+    });
+
+    it('creates the company when the required value is given', function () {
+        CompanyCustomField::factory()->create(['organization_id' => $this->org->id, 'name' => 'Code', 'type' => 'text', 'unique' => false, 'order' => 2]);
+
+        $result = ($this->contactImport)(['name' => 'Zoe', 'email' => 'zoe@example.test', 'Sector' => 'Retail', 'company' => 'Nova', 'company: Tier' => 'Option 2'], ImportMode::CreateOnly);
+        $nova = ($this->companyNamed)('Nova');
+
+        expect($result['success'])->toBeTrue()
+            ->and($nova->custom_field_values)->toEqual([$this->tier->key => 'opt2'])
+            ->and(($this->contactNamed)('Zoe')->companies()->pluck('companies.id')->all())->toBe([$nova->id]);
+    });
+
+    it('never fails on a required company field when it links an existing company or has no company', function () {
+        $initech = Company::factory()->create(['organization_id' => $this->org->id, 'name' => 'Initech', 'website' => 'initech.com', 'custom_field_values' => []]);
+
+        $linked = ($this->contactImport)(['name' => 'Zoe', 'email' => 'zoe@example.test', 'Sector' => 'Retail', 'company' => 'Initech', 'company website' => 'initech.com'], ImportMode::CreateOnly);
+        $none = ($this->contactImport)(['name' => 'Max', 'email' => 'max@example.test', 'Sector' => 'Retail'], ImportMode::CreateOnly);
+
+        expect($linked['success'])->toBeTrue()
+            ->and($none['success'])->toBeTrue()
+            ->and(Company::forOrganization($this->org->id)->findOrFail($initech->id)->custom_field_values ?? [])->toBe([]);
+    });
+
+    it('ignores a required company field of another organization', function () {
+        CompanyCustomField::factory()->required()->create(['organization_id' => Organization::factory()->create()->id, 'name' => 'Code', 'type' => 'text', 'unique' => false]);
+
+        $result = ($this->contactImport)(['name' => 'Zoe', 'email' => 'zoe@example.test', 'Sector' => 'Retail', 'company' => 'Nova', 'company: Tier' => 'Option 1'], ImportMode::CreateOnly);
+
+        expect($result['success'])->toBeTrue();
+    });
+});

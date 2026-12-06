@@ -121,6 +121,28 @@ class CustomFieldValuesSection
             ->values();
     }
 
+    /**
+     * The required custom fields only, for a quick create form: no picker, no optional field. Only the keys of the
+     * required fields it renders are kept, so a forged key is never stored.
+     *
+     * @param  Closure(): Collection<int, CustomField|CompanyCustomField>  $resolveFields
+     * @param  class-string<Model>  $valuesModel  model whose stored values are checked for unique fields
+     */
+    public static function requiredFields(Closure $resolveFields, string $valuesModel): Group
+    {
+        $requiredFields = fn (): Collection => $resolveFields()
+            ->filter(fn (CustomField|CompanyCustomField $field): bool => (bool) $field->required)
+            ->values();
+
+        return Group::make()
+            ->statePath('custom_field_values')
+            ->schema(fn (): array => static::components($requiredFields(), $valuesModel))
+            ->dehydrateStateUsing(fn (?array $state): array => array_filter(
+                Arr::only($state ?? [], $requiredFields()->map(fn (CustomField|CompanyCustomField $field): string => $field->key)->all()),
+                fn (mixed $value): bool => filled($value),
+            ));
+    }
+
     /** @return array<int, string> */
     protected static function activeKeys(mixed $activeKeys): array
     {

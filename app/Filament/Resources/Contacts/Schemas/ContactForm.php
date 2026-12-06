@@ -5,7 +5,9 @@ namespace App\Filament\Resources\Contacts\Schemas;
 use App\Enums\CompanyIndustry;
 use App\Enums\ContactStatus;
 use App\Enums\LeadSource;
+use App\Exceptions\DuplicateCustomFieldValueException;
 use App\Filament\Actions\MergeContactsAction;
+use App\Filament\Resources\Companies\Schemas\CompanyForm;
 use App\Filament\Resources\CompanyTypes\Schemas\CompanyTypeForm;
 use App\Filament\Support\AbilityCheck;
 use App\Filament\Support\CustomFields\CustomFieldValuesSection;
@@ -17,13 +19,16 @@ use App\Models\CustomField;
 use App\Services\Contacts\PossibleDuplicateContacts;
 use App\Services\Owners\OwnerOptions;
 use App\Support\MergedRecordText;
+use App\Support\NotificationText;
 use App\Support\Tenancy\CurrentOrganization;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Support\Exceptions\Halt;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -130,7 +135,28 @@ class ContactForm
                             ->createOptionForm([
                                 CompanyTypeForm::nameInput(),
                             ]),
-                    ]),
+
+                        CustomFieldValuesSection::requiredFields(fn (): Collection => CompanyForm::customFields(), Company::class),
+                    ])
+                    ->createOptionUsing(function (Select $component, array $data, Schema $schema): int {
+                        try {
+                            $record = $component->getRelationship()->newModelInstance();
+                            $record->fill($data);
+                            $record->save();
+                        } catch (DuplicateCustomFieldValueException $exception) {
+                            Notification::make()
+                                ->danger()
+                                ->title('Not saved')
+                                ->body(NotificationText::plain($exception->getMessage()))
+                                ->send();
+
+                            throw new Halt;
+                        }
+
+                        $schema->model($record)->saveRelationships();
+
+                        return $record->getKey();
+                    }),
 
                 CustomFieldValuesSection::make(
                     fn (): Collection => CustomField::query()->orderBy('order')->get(),
