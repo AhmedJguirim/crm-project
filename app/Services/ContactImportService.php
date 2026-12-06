@@ -421,10 +421,13 @@ class ContactImportService
         // handle custom fields
         $customFieldValues = [];
         foreach ($customFieldsByName as $fieldName => $field) {
-            // skip if the column doesn't exist in the CSV
             $rawValue = $row[$fieldName] ?? null;
 
             if (blank($rawValue) || ($field->type === 'multiselect' && $this->parser->splitMultiValue($rawValue) === [])) {
+                if ($field->required) {
+                    return ['success' => false, 'error' => "Missing value for required field '{$field->name}'."];
+                }
+
                 continue;
             }
 
@@ -863,6 +866,7 @@ class ContactImportService
     /**
      * The custom field values the contact has after the row: the stored ones, with the filled cells replacing them and
      * `-` removing them. A unique value taken by another contact is an error; the contact's own value is not.
+     * A required field can't be cleared; a blank cell or a missing column keeps it, even empty.
      *
      * @param  array<string, string>  $row
      * @param  array<string, CustomField>  $customFieldsByName
@@ -880,6 +884,10 @@ class ContactImportService
             }
 
             if (trim($rawValue) === '-') {
+                if ($field->required) {
+                    return ['values' => [], 'error' => "The '{$field->name}' column can't be cleared: the field is required."];
+                }
+
                 unset($values[$field->key]);
 
                 continue;

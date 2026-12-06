@@ -514,6 +514,7 @@ class CompanyImportService
     /**
      * The custom field values the company has after the row: the stored ones, with the filled cells replacing them and
      * `-` removing them. A unique value taken by another company is an error; the company's own value is not.
+     * A required field can't be cleared; a blank cell or a missing column keeps it, even empty.
      *
      * @param  array<string, string>  $row
      * @return array{values: array<string, mixed>, error: ?string}
@@ -530,6 +531,10 @@ class CompanyImportService
             }
 
             if (trim($rawValue) === '-') {
+                if ($field->required) {
+                    return ['values' => [], 'error' => "The '{$field->name}' column can't be cleared: the field is required."];
+                }
+
                 unset($values[$field->key]);
 
                 continue;
@@ -633,6 +638,10 @@ class CompanyImportService
             $rawValue = $row[$field->name] ?? null;
 
             if (blank($rawValue) || ($field->type === 'multiselect' && $this->parser->splitMultiValue($rawValue) === [])) {
+                if ($field->required) {
+                    return $this->detailsError("Missing value for required field '{$field->name}'.");
+                }
+
                 continue;
             }
 
