@@ -62,6 +62,11 @@ class CustomFieldForm
                     ->label('Unique Value')
                     ->helperText('Require unique values for this field across all contacts')
                     ->default(false),
+
+                Toggle::make('required')
+                    ->label('Required')
+                    ->helperText("Contacts can't be saved from the contact form without a value. Existing contacts keep their data until someone edits them.")
+                    ->default(false),
                 // TODO: make ordering more effective
                 Select::make('position')
                     ->label('Position')

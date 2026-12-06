@@ -23,9 +23,17 @@ class CustomFieldFactory extends Factory
             'name' => fake()->unique()->words(2, true),
             'type' => fake()->randomElement(['text', 'email', 'url', 'phone', 'number', 'date', 'textarea']),
             'unique' => fake()->boolean(30),
+            'required' => false,
             'order' => 1,
             'options' => null,
         ];
+    }
+
+    public function required(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'required' => true,
+        ]);
     }
 
     public function select(): static

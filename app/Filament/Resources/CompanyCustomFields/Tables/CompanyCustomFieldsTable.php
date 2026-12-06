@@ -36,6 +36,10 @@ class CompanyCustomFieldsTable
                     ->boolean()
                     ->sortable(),
 
+                IconColumn::make('required')
+                    ->boolean()
+                    ->sortable(),
+
                 TextColumn::make('order')
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),

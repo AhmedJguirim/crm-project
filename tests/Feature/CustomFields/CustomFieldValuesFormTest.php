@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\OrganizationRole;
 use App\Filament\Resources\Companies\Pages\CreateCompany;
 use App\Filament\Resources\Companies\Pages\EditCompany;
 use App\Filament\Resources\Contacts\Pages\CreateContact;
@@ -474,3 +475,145 @@ test('a unique value taken between the form check and the save is refused with a
     expect(DB::table($owner->table)->whereRaw('custom_field_values->>? = ?', [$field->key, 'C-2'])->count())->toBe(1)
         ->and($record->fresh()->customFieldValue($field->key))->toBe('C-1');
 })->with('owners')->with(['create', 'edit']);
+
+test('an existing definition defaults to not required', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Region']);
+
+    expect($field->fresh()->required)->toBeFalse();
+})->with('owners');
+
+test('the create form always shows a required field', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $required = $owner->field(['name' => 'Industry', 'required' => true]);
+    $optional = $owner->field(['name' => 'Region']);
+
+    Livewire::test($owner->createPage)
+        ->assertFormFieldExists("custom_field_values.{$required->key}")
+        ->assertFormFieldDoesNotExist("custom_field_values.{$optional->key}")
+        ->assertFormFieldExists('custom_field_picker', fn (Select $picker): bool => $picker->getOptions() === [$optional->key => 'Region']);
+})->with('owners');
+
+test('a required field has no remove action while an optional one has', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $required = $owner->field(['name' => 'Industry', 'required' => true]);
+    $optional = $owner->field(['name' => 'Region']);
+    $record = $owner->record([$optional->key => 'EMEA']);
+
+    Livewire::test($owner->editPage, ['record' => $record->getKey()])
+        ->assertFormComponentActionDoesNotExist("custom_field_values.{$required->key}", "remove_{$required->key}")
+        ->assertFormComponentActionExists("custom_field_values.{$optional->key}", "remove_{$optional->key}");
+})->with('owners');
+
+test('saving a required field without a value is refused', function (string $owner, string $type, mixed $empty) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field([
+        'name' => 'Industry',
+        'type' => $type,
+        'required' => true,
+        'options' => in_array($type, ['select', 'multiselect'], true) ? [['label' => 'One', 'value' => 'one']] : null,
+    ]);
+    $before = DB::table($owner->table)->count();
+
+    Livewire::test($owner->createPage)
+        ->fillForm([...$owner->formData(), ...customFieldValuesFormState([$field->key => $empty])])
+        ->call('create')
+        ->assertHasFormErrors(["custom_field_values.{$field->key}" => 'required']);
+
+    expect(DB::table($owner->table)->count())->toBe($before);
+})->with('owners')->with([
+    'text' => ['text', null],
+    'number' => ['number', null],
+    'date' => ['date', null],
+    'select' => ['select', null],
+    'multiselect' => ['multiselect', []],
+    'blank text' => ['text', ''],
+]);
+
+test('saving a required field with a value stores it', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Industry', 'required' => true]);
+
+    Livewire::test($owner->createPage)
+        ->fillForm([...$owner->formData(), ...customFieldValuesFormState([$field->key => 'Software'])])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect($owner->latestRecord()->custom_field_values)->toEqual([$field->key => 'Software']);
+})->with('owners');
+
+test('a required multiselect with a pick is saved', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Skills', 'type' => 'multiselect', 'required' => true, 'options' => [['label' => 'PHP', 'value' => 'php']]]);
+
+    Livewire::test($owner->createPage)
+        ->fillForm([...$owner->formData(), ...customFieldValuesFormState([$field->key => ['php']])])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect($owner->latestRecord()->custom_field_values)->toEqual([$field->key => ['php']]);
+})->with('owners');
+
+test('editing an old record with an empty required field asks for it', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Industry']);
+    $record = $owner->record([]);
+    $field->update(['required' => true]);
+
+    $page = Livewire::test($owner->editPage, ['record' => $record->getKey()])
+        ->assertFormFieldExists("custom_field_values.{$field->key}")
+        ->call('save')
+        ->assertHasFormErrors(["custom_field_values.{$field->key}" => 'required']);
+
+    expect($record->fresh()->custom_field_values)->toEqual([]);
+
+    $page->fillForm(customFieldValuesFormState([$field->key => 'Software']))
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($record->fresh()->custom_field_values)->toEqual([$field->key => 'Software']);
+})->with('owners');
+
+test('a soft-deleted required field is not enforced', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Industry', 'required' => true]);
+    $field->delete();
+
+    Livewire::test($owner->createPage)
+        ->assertFormFieldDoesNotExist("custom_field_values.{$field->key}")
+        ->fillForm($owner->formData())
+        ->call('create')
+        ->assertHasNoFormErrors();
+})->with('owners');
+
+test("another organization's required field is not enforced", function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $other = Organization::factory()->create();
+    $foreign = CustomField::factory()->create(['organization_id' => $other->id, 'type' => 'text', 'required' => true]);
+    $foreignCompany = CompanyCustomField::factory()->create(['organization_id' => $other->id, 'type' => 'text', 'required' => true]);
+
+    Livewire::test($owner->createPage)
+        ->assertFormFieldDoesNotExist("custom_field_values.{$foreign->key}")
+        ->assertFormFieldDoesNotExist("custom_field_values.{$foreignCompany->key}")
+        ->fillForm($owner->formData())
+        ->call('create')
+        ->assertHasNoFormErrors();
+})->with('owners');
+
+test('a member forging the displayed fields list still gets the required error', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Industry', 'required' => true]);
+    $member = User::factory()->onboardingCompleted()->create();
+    $this->org->members()->attach($member, ['role' => OrganizationRole::Member->value]);
+    $this->actingAs($member);
+    Filament::setTenant($this->org);
+    $before = DB::table($owner->table)->count();
+
+    Livewire::test($owner->createPage)
+        ->set('data.active_custom_field_keys', [])
+        ->fillForm($owner->formData())
+        ->call('create')
+        ->assertHasFormErrors(["custom_field_values.{$field->key}" => 'required']);
+
+    expect(DB::table($owner->table)->count())->toBe($before);
+})->with('owners');

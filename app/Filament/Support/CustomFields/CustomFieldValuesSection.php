@@ -28,8 +28,8 @@ use Illuminate\Support\Collection;
  * Renders and validates the custom field values of a record (contact, company, ...).
  *
  * Values are read from and written to the record's `custom_field_values` attribute,
- * keyed by each field's immutable key. Only the fields the user added (or that already
- * hold a value) are rendered, and only non-blank values are stored. Stored values of
+ * keyed by each field's immutable key. Only the fields the user added, that already
+ * hold a value, or that are required are rendered, and only non-blank values are stored. Stored values of
  * keys without a resolved definition (for example fields of another company type)
  * are kept untouched on save.
  */
@@ -105,7 +105,7 @@ class CustomFieldValuesSection
     protected static function availableOptions(Collection $fields, mixed $activeKeys): array
     {
         return $fields
-            ->reject(fn (CustomField|CompanyCustomField $field): bool => in_array($field->key, static::activeKeys($activeKeys), true))
+            ->reject(fn (CustomField|CompanyCustomField $field): bool => $field->required || in_array($field->key, static::activeKeys($activeKeys), true))
             ->pluck('name', 'key')
             ->all();
     }
@@ -117,7 +117,7 @@ class CustomFieldValuesSection
     protected static function activeFields(Collection $fields, mixed $activeKeys): Collection
     {
         return $fields
-            ->filter(fn (CustomField|CompanyCustomField $field): bool => in_array($field->key, static::activeKeys($activeKeys), true))
+            ->filter(fn (CustomField|CompanyCustomField $field): bool => $field->required || in_array($field->key, static::activeKeys($activeKeys), true))
             ->values();
     }
 
@@ -159,7 +159,11 @@ class CustomFieldValuesSection
 
         $component
             ->label($field->name)
-            ->hintAction(static::removeAction($field));
+            ->required((bool) $field->required);
+
+        if (! $field->required) {
+            $component->hintAction(static::removeAction($field));
+        }
 
         if ($field->unique) {
             $component->rules([static::uniqueRule($field, $valuesModel)]);

@@ -30,6 +30,7 @@ class CompanyCustomField extends Model
         'type',
         'options',
         'unique',
+        'required',
         'order',
     ];
 
@@ -44,6 +45,7 @@ class CompanyCustomField extends Model
         return [
             'options' => 'array',
             'unique' => 'boolean',
+            'required' => 'boolean',
             'order' => 'integer',
         ];
     }

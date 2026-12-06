@@ -1,6 +1,7 @@
 <?php
 
 use App\Filament\Resources\CustomFields\Pages\CreateCustomField;
+use App\Filament\Resources\CustomFields\Pages\ListCustomFields;
 use App\Models\CustomField;
 use App\Models\User;
 use Filament\Facades\Filament;
@@ -382,4 +383,28 @@ test('the options have no value input', function () {
 
     expect($fields['options.0.label'])->toBeInstanceOf(TextInput::class)
         ->and($fields['options.0.value'])->toBeInstanceOf(Hidden::class);
+});
+
+test('an admin marks a contact custom field as required', function () {
+    Livewire::test(CreateCustomField::class)
+        ->fillForm(['name' => 'Industry', 'type' => 'text', 'required' => true])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $field = CustomField::where('name', 'Industry')->firstOrFail();
+
+    expect($field->required)->toBeTrue();
+
+    Livewire::test(ListCustomFields::class)
+        ->assertTableColumnExists('required')
+        ->assertTableColumnStateSet('required', true, $field);
+});
+
+test('a contact custom field created without the required toggle is not required', function () {
+    Livewire::test(CreateCustomField::class)
+        ->fillForm(['name' => 'Region', 'type' => 'text'])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(CustomField::where('name', 'Region')->firstOrFail()->required)->toBeFalse();
 });

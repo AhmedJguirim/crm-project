@@ -32,6 +32,7 @@ class CustomField extends Model
         'type',
         'options',
         'unique',
+        'required',
         'order',
     ];
 
@@ -46,6 +47,7 @@ class CustomField extends Model
         return [
             'options' => 'array',
             'unique' => 'boolean',
+            'required' => 'boolean',
             'order' => 'integer',
         ];
     }

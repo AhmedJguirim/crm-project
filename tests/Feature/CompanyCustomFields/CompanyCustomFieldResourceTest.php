@@ -267,3 +267,38 @@ test('the menu lists contact fields then company fields in the Configuration gro
         ->and(CustomFieldResource::getModelLabel())->toBe('Contact field')
         ->and(CompanyCustomFieldResource::getPluralModelLabel())->toBe('Company fields');
 });
+
+test('an admin marks a company custom field as required', function () {
+    Livewire::test(CreateCompanyCustomField::class)
+        ->fillForm(['name' => 'Segment', 'type' => 'text', 'required' => true])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $field = CompanyCustomField::where('name', 'Segment')->firstOrFail();
+
+    expect($field->required)->toBeTrue();
+
+    Livewire::test(ListCompanyCustomFields::class)
+        ->assertTableColumnExists('required')
+        ->assertTableColumnStateSet('required', true, $field);
+});
+
+test('a company custom field created without the required toggle is not required', function () {
+    Livewire::test(CreateCompanyCustomField::class)
+        ->fillForm(['name' => 'Region', 'type' => 'text'])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(CompanyCustomField::where('name', 'Region')->firstOrFail()->required)->toBeFalse();
+});
+
+test('the required toggle of a company custom field can be turned off again', function () {
+    $field = CompanyCustomField::factory()->required()->create(['organization_id' => $this->org->id, 'type' => 'text']);
+
+    Livewire::test(EditCompanyCustomField::class, ['record' => $field->getKey()])
+        ->fillForm(['required' => false])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($field->fresh()->required)->toBeFalse();
+});

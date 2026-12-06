@@ -47,6 +47,11 @@ class CompanyCustomFieldForm
                     ->helperText('Require unique values for this field across all companies')
                     ->default(false),
 
+                Toggle::make('required')
+                    ->label('Required')
+                    ->helperText("Companies can't be saved from the company form without a value. Existing companies keep their data until someone edits them.")
+                    ->default(false),
+
                 Select::make('position')
                     ->label('Position')
                     ->options(function ($record) {
