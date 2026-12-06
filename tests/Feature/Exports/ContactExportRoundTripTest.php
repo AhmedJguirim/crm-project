@@ -307,3 +307,27 @@ it('gives back the flag, and fails the same rows again from the failed rows file
         ->and($third->data['body'])->toContain('already exists.')
         ->and(Contact::forOrganization($this->org->id)->where('email', $flagged->email)->sole()->do_not_email)->toBeTrue();
 })->with(['xlsx', 'csv']);
+
+it('gives back a yes, a no and a not set yes/no answer exactly', function (string $format) {
+    $newsletter = CustomField::factory()->for($this->org)->create(['name' => 'Newsletter', 'type' => 'boolean', 'unique' => false, 'order' => 99]);
+    [$yes, $no, $unset] = Contact::forOrganization($this->org->id)->orderBy('id')->take(3)->get()->all();
+    $yes->update(['custom_field_values' => [...($yes->custom_field_values ?? []), $newsletter->key => true]]);
+    $no->update(['custom_field_values' => [...($no->custom_field_values ?? []), $newsletter->key => false]]);
+    $unset->update(['custom_field_values' => array_diff_key($unset->custom_field_values ?? [], [$newsletter->key => true])]);
+    $total = Contact::forOrganization($this->org->id)->count();
+    $file = ($this->exportAll)($format);
+
+    foreach ([$yes, $no, $unset] as $contact) {
+        ($this->removeFromDatabase)($contact);
+    }
+
+    $notification = ($this->importFile)($file, $format);
+    $values = fn (Contact $contact): array => Contact::forOrganization($this->org->id)->where('email', $contact->email)->sole()->custom_field_values;
+
+    expect($notification->data['body'])->toContain('Imported: 3 | Failed: '.($total - 3))
+        ->and($values($yes))->toHaveKey($newsletter->key)
+        ->and($values($yes)[$newsletter->key])->toBeTrue()
+        ->and($values($no))->toHaveKey($newsletter->key)
+        ->and($values($no)[$newsletter->key])->toBeFalse()
+        ->and($values($unset))->not->toHaveKey($newsletter->key);
+})->with(['xlsx', 'csv']);

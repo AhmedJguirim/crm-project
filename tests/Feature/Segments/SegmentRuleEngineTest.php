@@ -395,6 +395,16 @@ describe('conditions', function () {
             ->assertFormFieldExists('operator', fn ($field): bool => array_keys($field->getOptions()) === ['is', 'is_not', 'is_any_of', 'is_none_of', 'is_blank', 'is_not_blank']);
     });
 
+    it('does not offer a yes/no custom field in the field list yet', function () {
+        $text = CustomField::factory()->for($this->org)->create(['name' => 'Industry', 'type' => 'text']);
+        $yesNo = CustomField::factory()->for($this->org)->create(['name' => 'Newsletter', 'type' => 'boolean']);
+
+        ruleEngine(ruleEngineSegment([new SegmentRuleData('rule-1', 'Rule', [])]))
+            ->mountAction(TestAction::make('addCondition')->arguments(['rule' => 'rule-1']))
+            ->fillForm(['type' => 'custom_field'])
+            ->assertFormFieldExists('field', fn ($field): bool => array_key_exists($text->key, $field->getOptions()) && ! array_key_exists($yesNo->key, $field->getOptions()));
+    });
+
     it('tells that negative operators also match contacts with no value', function () {
         $score = CustomField::factory()->for($this->org)->create(['name' => 'Score', 'type' => 'number']);
         $hint = 'Contacts with no value for this field also match.';

@@ -45,6 +45,7 @@ class ImportCellParser
             'date' => $this->formatDate($raw),
             'multiselect' => $this->parseMultiselectValue($field, $raw),
             'select' => $this->parseSelectValue($field, trim($raw)),
+            'boolean' => $this->yesNoFromCell($raw),
             default => trim($raw),
         };
     }
@@ -235,6 +236,7 @@ class ImportCellParser
                 ->reject(fn (string $label): bool => str_contains($label, self::MULTI_VALUE_SEPARATOR))
                 ->take(2)
                 ->implode(self::MULTI_VALUE_JOINER),
+            'boolean' => 'Yes',
             default => 'Some text',
         };
     }

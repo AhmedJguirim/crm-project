@@ -20,6 +20,10 @@ trait IsCustomField
     {
         static::saving(function (self $field): void {
             $field->generateOptionValues();
+
+            if ($field->type === 'boolean') {
+                $field->unique = false;
+            }
         });
 
         static::creating(function (self $field): void {
@@ -127,6 +131,10 @@ trait IsCustomField
     {
         if (blank($value)) {
             return null;
+        }
+
+        if ($this->type === 'boolean') {
+            return $value ? 'Yes' : 'No';
         }
 
         $labels = $this->optionLabels();

@@ -83,6 +83,7 @@ class ExportCells
             'multiselect' => collect((array) $value)->map(fn (mixed $part): string => self::optionLabel($field, $part))->implode(ContactImportService::MULTI_VALUE_JOINER),
             'date' => self::dateText($value),
             'number' => self::number($value, $format),
+            'boolean' => $value ? 'Yes' : 'No',
             default => is_array($value) ? implode(ContactImportService::MULTI_VALUE_JOINER, array_map('strval', $value)) : (string) $value,
         };
     }

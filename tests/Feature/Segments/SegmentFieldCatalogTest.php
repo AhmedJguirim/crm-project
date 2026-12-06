@@ -100,4 +100,14 @@ it('maps custom field types to the right operators', function (string $type, arr
     'date' => ['date', ['date']],
     'select' => ['select', ['select']],
     'multi-select' => ['multiselect', ['multiselect']],
+    'yes/no' => ['boolean', [null]],
+]);
+
+it('treats a condition on a yes/no field as incomplete until yes/no operators exist', function (SegmentOperator $operator, array $value) {
+    $field = CustomField::factory()->for($this->org)->create(['type' => 'boolean']);
+
+    expect($this->catalog->isConditionComplete(catalogCondition(SegmentConditionType::CustomField, $field->key, $operator, $value)))->toBeFalse();
+})->with([
+    'is blank' => [SegmentOperator::IsBlank, []],
+    'is true' => [SegmentOperator::Is, ['value' => 'true']],
 ]);

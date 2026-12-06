@@ -15,6 +15,7 @@ use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
@@ -29,7 +30,7 @@ use Illuminate\Support\Collection;
  *
  * Values are read from and written to the record's `custom_field_values` attribute,
  * keyed by each field's immutable key. Only the fields the user added, that already
- * hold a value, or that are required are rendered, and only non-blank values are stored. Stored values of
+ * hold a value, or that are required are rendered, and only non-blank values are stored (a yes/no "No" is a value). Stored values of
  * keys without a resolved definition (for example fields of another company type)
  * are kept untouched on save.
  */
@@ -176,6 +177,7 @@ class CustomFieldValuesSection
             'multiselect' => Select::make($field->key)
                 ->multiple()
                 ->options(fn (?Model $record): array => static::optionsWithRemovedValues($field, $record)),
+            'boolean' => ToggleButtons::make($field->key)->boolean()->grouped(),
             default => TextInput::make($field->key)->maxLength(255),
         };
 

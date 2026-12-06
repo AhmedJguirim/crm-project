@@ -324,7 +324,7 @@ class SegmentConditionForm
                 ->mapWithKeys(fn (ContactAttribute $attribute): array => [$attribute->value => $attribute->getLabel()])
                 ->all(),
             SegmentConditionType::CustomField => $catalog->customFields()
-                ->reject(fn (CustomField $field): bool => $field->trashed() && $field->key !== $currentField)
+                ->reject(fn (CustomField $field): bool => $field->type === 'boolean' || ($field->trashed() && $field->key !== $currentField))
                 ->mapWithKeys(fn (CustomField $field): array => [$field->key => $field->name.($field->trashed() ? ' (deleted)' : '')])
                 ->all(),
             default => [],

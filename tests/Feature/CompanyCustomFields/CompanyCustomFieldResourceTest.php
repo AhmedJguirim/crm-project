@@ -12,6 +12,7 @@ use App\Models\Organization;
 use App\Models\User;
 use Filament\Actions\DeleteAction;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Select;
 use Illuminate\Database\QueryException;
 use Livewire\Livewire;
 
@@ -301,4 +302,39 @@ test('the required toggle of a company custom field can be turned off again', fu
         ->assertHasNoFormErrors();
 
     expect($field->fresh()->required)->toBeFalse();
+});
+
+test('an admin creates a yes/no company custom field', function () {
+    Livewire::test(CreateCompanyCustomField::class)
+        ->assertFormFieldExists('type', fn (Select $field): bool => ($field->getOptions()['boolean'] ?? null) === 'Yes / No')
+        ->fillForm(['name' => 'Partner', 'type' => 'boolean'])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $field = CompanyCustomField::where('name', 'Partner')->firstOrFail();
+
+    expect($field->type)->toBe('boolean')
+        ->and($field->unique)->toBeFalse()
+        ->and($field->required)->toBeFalse();
+});
+
+test('the unique toggle is hidden for a yes/no company field only', function () {
+    Livewire::test(CreateCompanyCustomField::class)
+        ->fillForm(['type' => 'boolean'])
+        ->assertFormFieldHidden('unique')
+        ->fillForm(['type' => 'text'])
+        ->assertFormFieldVisible('unique');
+});
+
+test('a forged unique flag on a yes/no company field is not stored', function () {
+    Livewire::test(CreateCompanyCustomField::class)
+        ->fillForm(['name' => 'Partner', 'type' => 'boolean', 'unique' => true])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(CompanyCustomField::where('name', 'Partner')->firstOrFail()->unique)->toBeFalse();
+
+    $forced = CompanyCustomField::factory()->create(['organization_id' => $this->org->id, 'type' => 'boolean', 'unique' => true]);
+
+    expect($forced->fresh()->unique)->toBeFalse();
 });

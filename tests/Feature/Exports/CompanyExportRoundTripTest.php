@@ -4,6 +4,7 @@ use App\Enums\ImportMode;
 use App\Jobs\ExportCompaniesJob;
 use App\Jobs\ProcessCompanyImportJob;
 use App\Models\Company;
+use App\Models\CompanyCustomField;
 use App\Models\User;
 use App\Services\Imports\TextPreservingExcelReader;
 use Database\Seeders\ItConsultingSeeder;
@@ -205,3 +206,24 @@ it('changes nothing when its csv export, with joined multi-select values, is imp
         ->and($snapshots())->toEqual($before)
         ->and(Company::forOrganization($this->org->id)->count())->toBe(count($before));
 });
+
+it('gives back a yes and a no company answer exactly', function (string $format) {
+    $partner = CompanyCustomField::factory()->create(['organization_id' => $this->org->id, 'name' => 'Partner', 'type' => 'boolean', 'unique' => false]);
+    [$yes, $no] = Company::forOrganization($this->org->id)->orderBy('id')->take(2)->get()->all();
+    $yes->update(['custom_field_values' => [...($yes->custom_field_values ?? []), $partner->key => true]]);
+    $no->update(['custom_field_values' => [...($no->custom_field_values ?? []), $partner->key => false]]);
+    $total = Company::forOrganization($this->org->id)->count();
+    $file = ($this->exportAll)($format);
+
+    ($this->removeFromDatabase)($yes);
+    ($this->removeFromDatabase)($no);
+
+    $notification = ($this->importFile)($file, $format);
+    $values = fn (Company $company): array => Company::forOrganization($this->org->id)->where('name', $company->name)->sole()->custom_field_values;
+
+    expect($notification->data['body'])->toContain('Imported: 2 | Failed: '.($total - 2))
+        ->and($values($yes))->toHaveKey($partner->key)
+        ->and($values($yes)[$partner->key])->toBeTrue()
+        ->and($values($no))->toHaveKey($partner->key)
+        ->and($values($no)[$partner->key])->toBeFalse();
+})->with(['xlsx', 'csv']);

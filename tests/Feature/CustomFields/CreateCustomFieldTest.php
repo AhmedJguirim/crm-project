@@ -6,6 +6,7 @@ use App\Models\CustomField;
 use App\Models\User;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Livewire\Livewire;
 
@@ -407,4 +408,39 @@ test('a contact custom field created without the required toggle is not required
         ->assertHasNoFormErrors();
 
     expect(CustomField::where('name', 'Region')->firstOrFail()->required)->toBeFalse();
+});
+
+test('an admin creates a yes/no contact custom field', function () {
+    Livewire::test(CreateCustomField::class)
+        ->assertFormFieldExists('type', fn (Select $field): bool => ($field->getOptions()['boolean'] ?? null) === 'Yes / No')
+        ->fillForm(['name' => 'Newsletter', 'type' => 'boolean'])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $field = CustomField::where('name', 'Newsletter')->firstOrFail();
+
+    expect($field->type)->toBe('boolean')
+        ->and($field->unique)->toBeFalse()
+        ->and($field->required)->toBeFalse();
+});
+
+test('the unique toggle is hidden for a yes/no contact field only', function () {
+    Livewire::test(CreateCustomField::class)
+        ->fillForm(['type' => 'boolean'])
+        ->assertFormFieldHidden('unique')
+        ->fillForm(['type' => 'text'])
+        ->assertFormFieldVisible('unique');
+});
+
+test('a forged unique flag on a yes/no contact field is not stored', function () {
+    Livewire::test(CreateCustomField::class)
+        ->fillForm(['name' => 'Newsletter', 'type' => 'boolean', 'unique' => true])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(CustomField::where('name', 'Newsletter')->firstOrFail()->unique)->toBeFalse();
+
+    $forced = CustomField::factory()->create(['organization_id' => $this->org->id, 'type' => 'boolean', 'unique' => true]);
+
+    expect($forced->fresh()->unique)->toBeFalse();
 });

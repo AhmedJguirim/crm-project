@@ -38,6 +38,7 @@ class CustomFieldDefinitionFields
         'textarea' => 'Text Area',
         'select' => 'Select (Dropdown)',
         'multiselect' => 'Multi-Select',
+        'boolean' => 'Yes / No',
     ];
 
     /** @var array<int, string> */

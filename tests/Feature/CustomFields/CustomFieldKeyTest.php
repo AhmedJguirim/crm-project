@@ -122,6 +122,17 @@ test('formatValue renders stored values for display', function () {
         ->and($field->formatValue([]))->toBeNull();
 });
 
+test('formatValue shows a yes/no answer as Yes or No and nothing when not set', function () {
+    $contactField = CustomField::factory()->make(['type' => 'boolean']);
+    $companyField = CompanyCustomField::factory()->make(['type' => 'boolean']);
+
+    foreach ([$contactField, $companyField] as $field) {
+        expect($field->formatValue(true))->toBe('Yes')
+            ->and($field->formatValue(false))->toBe('No')
+            ->and($field->formatValue(null))->toBeNull();
+    }
+});
+
 test('whereCustomFieldValue matches scalar, numeric and array values', function () {
     $contact = Contact::factory()->create([
         'organization_id' => $this->org->id,

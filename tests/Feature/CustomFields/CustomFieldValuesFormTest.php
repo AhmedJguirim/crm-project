@@ -18,6 +18,7 @@ use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
@@ -173,6 +174,7 @@ test('renders a matching input for every custom field type', function (string $o
         'date' => DatePicker::class,
         'select' => Select::class,
         'multiselect' => Select::class,
+        'boolean' => ToggleButtons::class,
     ];
 
     $fields = collect($expectedComponents)->map(fn (string $component, string $type) => $owner->field([
@@ -617,3 +619,96 @@ test('a member forging the displayed fields list still gets the required error',
 
     expect(DB::table($owner->table)->count())->toBe($before);
 })->with('owners');
+
+test('saving a yes/no answer stores a JSON boolean', function (string $owner, int $state, bool $stored) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Newsletter', 'type' => 'boolean']);
+
+    addCustomFieldsToForm(Livewire::test($owner->createPage)->fillForm($owner->formData()), [$field->key])
+        ->fillForm([...$owner->formData(), ...customFieldValuesFormState([$field->key => $state])])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect($owner->latestRecord()->custom_field_values)->toBe([$field->key => $stored]);
+})->with('owners')->with([
+    'yes' => [1, true],
+    'no' => [0, false],
+]);
+
+test('a yes/no field added but not answered stays not set', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Newsletter', 'type' => 'boolean']);
+
+    addCustomFieldsToForm(Livewire::test($owner->createPage)->fillForm($owner->formData()), [$field->key])
+        ->fillForm($owner->formData())
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect($owner->latestRecord()->custom_field_values)->toBe([]);
+})->with('owners');
+
+test('a required yes/no must be answered and no is an answer', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Newsletter', 'type' => 'boolean', 'required' => true]);
+    $before = DB::table($owner->table)->count();
+
+    $page = Livewire::test($owner->createPage)
+        ->fillForm($owner->formData())
+        ->call('create')
+        ->assertHasFormErrors(["custom_field_values.{$field->key}" => 'required']);
+
+    expect(DB::table($owner->table)->count())->toBe($before);
+    expect($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The newsletter field is required.']);
+
+    $page->fillForm(customFieldValuesFormState([$field->key => 0]))
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect($owner->latestRecord()->custom_field_values)->toBe([$field->key => false]);
+})->with('owners');
+
+test('the edit form shows a stored no and keeps it on save', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Newsletter', 'type' => 'boolean']);
+    $record = $owner->record([$field->key => false]);
+
+    Livewire::test($owner->editPage, ['record' => $record->getKey()])
+        ->assertFormSet(customFieldValuesFormState([$field->key => 0]))
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $values = $record->fresh()->custom_field_values;
+
+    expect($values)->toHaveKey($field->key)
+        ->and($values[$field->key])->toBeFalse();
+})->with('owners');
+
+test('removing an optional yes/no answer makes it not set', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Newsletter', 'type' => 'boolean']);
+    $record = $owner->record([$field->key => true]);
+
+    Livewire::test($owner->editPage, ['record' => $record->getKey()])
+        ->callFormComponentAction("custom_field_values.{$field->key}", "remove_{$field->key}")
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($record->fresh()->custom_field_values)->toBe([]);
+})->with('owners');
+
+test('a forged yes/no answer is refused and nothing is written', function (string $owner, mixed $forged) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Newsletter', 'type' => 'boolean']);
+    $before = DB::table($owner->table)->count();
+
+    $page = addCustomFieldsToForm(Livewire::test($owner->createPage)->fillForm($owner->formData()), [$field->key])
+        ->fillForm([...$owner->formData(), ...customFieldValuesFormState([$field->key => $forged])])
+        ->call('create')
+        ->assertHasFormErrors(["custom_field_values.{$field->key}" => 'in']);
+
+    expect($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The selected newsletter is invalid.'])
+        ->and(DB::table($owner->table)->count())->toBe($before);
+})->with('owners')->with([
+    'maybe' => ['maybe'],
+    'two' => [2],
+]);

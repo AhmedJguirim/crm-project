@@ -45,6 +45,9 @@ it('writes the custom field of a contact the way a person reads it', function (s
     'text' => ['text', null, 'hello', ExportFormat::Csv, 'hello'],
     'array stored in a text field' => ['text', null, ['a', 'b'], ExportFormat::Csv, 'a; b'],
     'empty value' => ['text', null, null, ExportFormat::Xlsx, ''],
+    'yes' => ['boolean', null, true, ExportFormat::Csv, 'Yes'],
+    'no' => ['boolean', null, false, ExportFormat::Xlsx, 'No'],
+    'yes/no not set' => ['boolean', null, null, ExportFormat::Csv, ''],
 ]);
 
 it('writes the custom field of a company with the same code', function () {

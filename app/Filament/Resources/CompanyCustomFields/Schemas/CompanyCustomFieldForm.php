@@ -11,6 +11,7 @@ use Closure;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 
 class CompanyCustomFieldForm
@@ -45,6 +46,7 @@ class CompanyCustomFieldForm
                 Toggle::make('unique')
                     ->label('Unique Value')
                     ->helperText('Require unique values for this field across all companies')
+                    ->visible(fn (Get $get): bool => $get('type') !== 'boolean')
                     ->default(false),
 
                 Toggle::make('required')
