@@ -28,6 +28,7 @@ enum SegmentFieldKind: string
             'select' => self::Select,
             'multiselect' => self::MultiSelect,
             'boolean' => self::Boolean,
+            'money' => self::Number,
             default => self::Text,
         };
     }

@@ -62,7 +62,7 @@ class CustomFieldForm
                 Toggle::make('unique')
                     ->label('Unique Value')
                     ->helperText('Require unique values for this field across all contacts')
-                    ->visible(fn (Get $get): bool => $get('type') !== 'boolean')
+                    ->visible(fn (Get $get): bool => ! in_array($get('type'), ['boolean', 'money'], true))
                     ->default(false),
 
                 Toggle::make('required')

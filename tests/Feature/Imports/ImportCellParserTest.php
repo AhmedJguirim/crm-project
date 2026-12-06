@@ -110,3 +110,26 @@ it('reads a yes or no cell, ignoring case and spaces, and nothing else', functio
     'y' => ['y', null],
     'yes with text' => ['yes please', null],
 ]);
+
+it('reads an amount of 0 to 99,999,999.99 with at most 2 decimals as a 2-decimal string', function (string $delimiter, string $raw, ?string $expected) {
+    expect(($this->parserFor)($delimiter)->parseMoney($raw))->toBe($expected);
+})->with([
+    'one decimal' => [',', '1250.5', '1250.50'],
+    'padded' => [',', ' 7 ', '7.00'],
+    'zero' => [',', '0', '0.00'],
+    'negative zero' => [',', '-0', '0.00'],
+    'the largest amount' => [',', '99999999.99', '99999999.99'],
+    'the largest amount read back from an xlsx float' => [',', '99999999.9899999946', '99999999.99'],
+    'an amount read back from an xlsx float' => [',', '12345678.9100000001', '12345678.91'],
+    'a float error of an xlsx amount' => [',', '1250.5000000001', '1250.50'],
+    'European comma' => [';', '1250,50', '1250.50'],
+    'comma in a comma file' => [',', '1250,50', null],
+    'three decimals' => [',', '1250.555', null],
+    'a thousandth' => [',', '0.001', null],
+    'negative' => [',', '-5', null],
+    'above the maximum' => [',', '100000000', null],
+    'rounds above the maximum' => [',', '99999999.995', null],
+    'text' => [',', 'abc', null],
+    'currency sign' => [',', '€12', null],
+    'blank' => [',', '', null],
+]);

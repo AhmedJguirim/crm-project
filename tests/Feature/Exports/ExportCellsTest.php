@@ -48,6 +48,10 @@ it('writes the custom field of a contact the way a person reads it', function (s
     'yes' => ['boolean', null, true, ExportFormat::Csv, 'Yes'],
     'no' => ['boolean', null, false, ExportFormat::Xlsx, 'No'],
     'yes/no not set' => ['boolean', null, null, ExportFormat::Csv, ''],
+    'money in a csv' => ['money', null, '1250.50', ExportFormat::Csv, '1250.50'],
+    'money in an xlsx' => ['money', null, '1250.50', ExportFormat::Xlsx, 1250.5],
+    'money zero in a csv' => ['money', null, '0.00', ExportFormat::Csv, '0.00'],
+    'money not set' => ['money', null, null, ExportFormat::Csv, ''],
 ]);
 
 it('writes the custom field of a company with the same code', function () {

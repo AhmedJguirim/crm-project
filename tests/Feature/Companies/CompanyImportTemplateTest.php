@@ -79,6 +79,7 @@ it('imports the template unchanged, with every custom field type', function () {
         ->and($values[$fields['select']->key])->toBe('Monthly')
         ->and($values[$fields['multiselect']->key])->toEqual(['laravel', 'php'])
         ->and($values[$fields['boolean']->key])->toBeTrue()
+        ->and($values[$fields['money']->key])->toBe('1250.50')
         ->and($values)->toHaveCount(count(CustomFieldDefinitionFields::TYPES));
 });
 

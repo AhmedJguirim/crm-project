@@ -6,6 +6,7 @@ use App\Models\Company;
 use App\Models\CompanyCustomField;
 use App\Models\Contact;
 use App\Models\CustomField;
+use App\Support\MoneyLimit;
 use App\Support\Tenancy\CurrentOrganization;
 use Closure;
 use Filament\Actions\Action;
@@ -36,6 +37,8 @@ use Illuminate\Support\Collection;
  */
 class CustomFieldValuesSection
 {
+    protected const MONEY_MESSAGE = 'Enter an amount of 0 or more with at most 2 decimals.';
+
     protected const PICKER_KEY = 'custom_field_picker';
 
     protected const ACTIVE_KEYS = 'active_custom_field_keys';
@@ -178,6 +181,19 @@ class CustomFieldValuesSection
                 ->multiple()
                 ->options(fn (?Model $record): array => static::optionsWithRemovedValues($field, $record)),
             'boolean' => ToggleButtons::make($field->key)->boolean()->grouped(),
+            'money' => TextInput::make($field->key)
+                ->numeric()
+                ->minValue(0)
+                ->maxValue(MoneyLimit::MAX)
+                ->rules(['decimal:0,2'])
+                ->prefix(fn (): string => CurrentOrganization::find()?->currencyCode() ?? 'USD')
+                ->validationMessages([
+                    'numeric' => self::MONEY_MESSAGE,
+                    'min' => self::MONEY_MESSAGE,
+                    'decimal' => self::MONEY_MESSAGE,
+                    'max' => "The amount can't be more than 99,999,999.99.",
+                ])
+                ->dehydrateStateUsing(fn (mixed $state): ?string => blank($state) ? null : number_format((float) $state, 2, '.', '')),
             default => TextInput::make($field->key)->maxLength(255),
         };
 

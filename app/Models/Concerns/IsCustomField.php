@@ -3,7 +3,9 @@
 namespace App\Models\Concerns;
 
 use App\Exceptions\CustomFieldTypeLockedException;
+use App\Support\Tenancy\CurrentOrganization;
 use App\Support\Tenancy\TenantContext;
+use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 
 /**
@@ -21,7 +23,7 @@ trait IsCustomField
         static::saving(function (self $field): void {
             $field->generateOptionValues();
 
-            if ($field->type === 'boolean') {
+            if (in_array($field->type, ['boolean', 'money'], true)) {
                 $field->unique = false;
             }
         });
@@ -135,6 +137,10 @@ trait IsCustomField
 
         if ($this->type === 'boolean') {
             return $value ? 'Yes' : 'No';
+        }
+
+        if ($this->type === 'money' && is_numeric($value)) {
+            return Number::currency((float) $value, CurrentOrganization::find()?->currencyCode() ?? 'USD', precision: 2);
         }
 
         $labels = $this->optionLabels();

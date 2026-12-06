@@ -101,6 +101,7 @@ it('maps custom field types to the right operators', function (string $type, arr
     'select' => ['select', ['select']],
     'multi-select' => ['multiselect', ['multiselect']],
     'yes/no' => ['boolean', ['boolean']],
+    'money' => ['money', ['number']],
 ]);
 
 it('completes yes/no conditions only with the yes/no operators', function (SegmentOperator $operator, array $value, bool $complete) {
@@ -115,3 +116,10 @@ it('completes yes/no conditions only with the yes/no operators', function (Segme
     'forged text-style is' => [SegmentOperator::Is, ['value' => 'true'], false],
     'forged text-style contains' => [SegmentOperator::Contains, ['value' => 'true'], false],
 ]);
+
+it('treats a money condition with a non-numeric value as incomplete', function () {
+    $field = CustomField::factory()->for($this->org)->create(['type' => 'money']);
+
+    expect($this->catalog->isConditionComplete(catalogCondition(SegmentConditionType::CustomField, $field->key, SegmentOperator::GreaterThan, ['value' => 'ten'])))->toBeFalse()
+        ->and($this->catalog->isConditionComplete(catalogCondition(SegmentConditionType::CustomField, $field->key, SegmentOperator::GreaterThan, ['value' => '100'])))->toBeTrue();
+});

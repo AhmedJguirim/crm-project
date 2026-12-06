@@ -227,3 +227,22 @@ it('gives back a yes and a no company answer exactly', function (string $format)
         ->and($values($no))->toHaveKey($partner->key)
         ->and($values($no)[$partner->key])->toBeFalse();
 })->with(['xlsx', 'csv']);
+
+it('gives back a money amount of a company exactly', function (string $format) {
+    $contract = CompanyCustomField::factory()->create(['organization_id' => $this->org->id, 'name' => 'Contract value', 'type' => 'money', 'unique' => false]);
+    [$big, $zero] = Company::forOrganization($this->org->id)->orderBy('id')->take(2)->get()->all();
+    $big->update(['custom_field_values' => [...($big->custom_field_values ?? []), $contract->key => '5000.00']]);
+    $zero->update(['custom_field_values' => [...($zero->custom_field_values ?? []), $contract->key => '0.00']]);
+    $total = Company::forOrganization($this->org->id)->count();
+    $file = ($this->exportAll)($format);
+
+    ($this->removeFromDatabase)($big);
+    ($this->removeFromDatabase)($zero);
+
+    $notification = ($this->importFile)($file, $format);
+    $values = fn (Company $company): array => Company::forOrganization($this->org->id)->where('name', $company->name)->sole()->custom_field_values;
+
+    expect($notification->data['body'])->toContain('Imported: 2 | Failed: '.($total - 2))
+        ->and($values($big)[$contract->key])->toBe('5000.00')
+        ->and($values($zero)[$contract->key])->toBe('0.00');
+})->with(['xlsx', 'csv']);

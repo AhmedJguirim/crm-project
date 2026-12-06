@@ -308,6 +308,32 @@ it('gives back the flag, and fails the same rows again from the failed rows file
         ->and(Contact::forOrganization($this->org->id)->where('email', $flagged->email)->sole()->do_not_email)->toBeTrue();
 })->with(['xlsx', 'csv']);
 
+it('gives back every money amount exactly, and a not set one stays not set', function (string $format) {
+    $budget = CustomField::factory()->for($this->org)->create(['name' => 'Budget', 'type' => 'money', 'unique' => false, 'order' => 99]);
+    $contacts = Contact::forOrganization($this->org->id)->orderBy('id')->take(4)->get()->all();
+
+    foreach (['1250.50', '0.00', '99999999.99'] as $index => $amount) {
+        $contacts[$index]->update(['custom_field_values' => [...($contacts[$index]->custom_field_values ?? []), $budget->key => $amount]]);
+    }
+
+    $contacts[3]->update(['custom_field_values' => array_diff_key($contacts[3]->custom_field_values ?? [], [$budget->key => true])]);
+    $total = Contact::forOrganization($this->org->id)->count();
+    $file = ($this->exportAll)($format);
+
+    foreach ($contacts as $contact) {
+        ($this->removeFromDatabase)($contact);
+    }
+
+    $notification = ($this->importFile)($file, $format);
+    $values = fn (Contact $contact): array => Contact::forOrganization($this->org->id)->where('email', $contact->email)->sole()->custom_field_values;
+
+    expect($notification->data['body'])->toContain('Imported: 4 | Failed: '.($total - 4))
+        ->and($values($contacts[0])[$budget->key])->toBe('1250.50')
+        ->and($values($contacts[1])[$budget->key])->toBe('0.00')
+        ->and($values($contacts[2])[$budget->key])->toBe('99999999.99')
+        ->and($values($contacts[3]))->not->toHaveKey($budget->key);
+})->with(['xlsx', 'csv']);
+
 it('gives back a yes, a no and a not set yes/no answer exactly', function (string $format) {
     $newsletter = CustomField::factory()->for($this->org)->create(['name' => 'Newsletter', 'type' => 'boolean', 'unique' => false, 'order' => 99]);
     [$yes, $no, $unset] = Contact::forOrganization($this->org->id)->orderBy('id')->take(3)->get()->all();

@@ -558,6 +558,24 @@ describe('dates on both sources', function () {
 });
 
 describe('more custom field types', function () {
+    it('compares money custom fields as numbers', function (SegmentOperator $operator, array $value, array $expected) {
+        $budget = CustomField::factory()->for($this->org)->create(['type' => 'money']);
+
+        foreach (['Ann' => '1250.50', 'Bob' => '99.99', 'Cid' => '0.00'] as $name => $amount) {
+            Contact::factory()->for($this->org)->withCustomFields([$budget->key => $amount])->create(['name' => $name]);
+        }
+
+        Contact::factory()->for($this->org)->create(['name' => 'Dee']);
+
+        expect(segmentMatches($this->org, segmentCondition(SegmentConditionType::CustomField, $budget->key, $operator, $value)))
+            ->toBe($expected);
+    })->with([
+        'greater than' => [SegmentOperator::GreaterThan, ['value' => '100'], ['Ann']],
+        'equal to' => [SegmentOperator::EqualTo, ['value' => '1250.5'], ['Ann']],
+        'less than' => [SegmentOperator::LessThan, ['value' => '100'], ['Bob', 'Cid']],
+        'is blank' => [SegmentOperator::IsBlank, [], ['Dee']],
+    ]);
+
     it('compares numbers with every operator', function (SegmentOperator $operator, string $value, array $expected) {
         $score = CustomField::factory()->for($this->org)->create(['type' => 'number']);
 

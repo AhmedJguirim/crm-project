@@ -84,6 +84,7 @@ class ExportCells
             'date' => self::dateText($value),
             'number' => self::number($value, $format),
             'boolean' => $value ? 'Yes' : 'No',
+            'money' => self::money(is_numeric($value) ? number_format((float) $value, 2, '.', '') : (string) $value, $format),
             default => is_array($value) ? implode(ContactImportService::MULTI_VALUE_JOINER, array_map('strval', $value)) : (string) $value,
         };
     }

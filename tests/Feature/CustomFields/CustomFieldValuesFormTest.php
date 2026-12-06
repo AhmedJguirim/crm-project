@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\Currency;
 use App\Enums\OrganizationRole;
 use App\Filament\Resources\Companies\Pages\CreateCompany;
 use App\Filament\Resources\Companies\Pages\EditCompany;
@@ -175,6 +176,7 @@ test('renders a matching input for every custom field type', function (string $o
         'select' => Select::class,
         'multiselect' => Select::class,
         'boolean' => ToggleButtons::class,
+        'money' => TextInput::class,
     ];
 
     $fields = collect($expectedComponents)->map(fn (string $component, string $type) => $owner->field([
@@ -711,4 +713,94 @@ test('a forged yes/no answer is refused and nothing is written', function (strin
 })->with('owners')->with([
     'maybe' => ['maybe'],
     'two' => [2],
+]);
+
+test('the money input is prefixed with the currency of the organization', function (string $owner) {
+    $this->org->update(['currency' => Currency::Tnd]);
+    $owner = customFieldValuesOwner($owner, $this->org->fresh());
+    $field = $owner->field(['name' => 'Budget', 'type' => 'money']);
+
+    addCustomFieldsToForm(Livewire::test($owner->createPage)->fillForm($owner->formData()), [$field->key])
+        ->assertFormFieldExists("custom_field_values.{$field->key}", fn (TextInput $component): bool => $component->getPrefixLabel() === 'TND');
+})->with('owners');
+
+test('saving an amount stores a 2-decimal string', function (string $owner, string $input, string $stored) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Budget', 'type' => 'money']);
+
+    addCustomFieldsToForm(Livewire::test($owner->createPage)->fillForm($owner->formData()), [$field->key])
+        ->fillForm([...$owner->formData(), ...customFieldValuesFormState([$field->key => $input])])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect($owner->latestRecord()->custom_field_values)->toBe([$field->key => $stored]);
+})->with('owners')->with([
+    'one decimal' => ['1250.5', '1250.50'],
+    'two decimals' => ['1250.50', '1250.50'],
+    'zero' => ['0', '0.00'],
+    'the largest amount' => ['99999999.99', '99999999.99'],
+]);
+
+test('a money field added but left empty stays not set', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Budget', 'type' => 'money']);
+
+    addCustomFieldsToForm(Livewire::test($owner->createPage)->fillForm($owner->formData()), [$field->key])
+        ->fillForm([...$owner->formData(), ...customFieldValuesFormState([$field->key => ''])])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect($owner->latestRecord()->custom_field_values)->toBe([]);
+})->with('owners');
+
+test('a required money amount must be given and 0 counts', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Budget', 'type' => 'money', 'required' => true]);
+    $before = DB::table($owner->table)->count();
+
+    $page = Livewire::test($owner->createPage)
+        ->fillForm($owner->formData())
+        ->call('create')
+        ->assertHasFormErrors(["custom_field_values.{$field->key}" => 'required']);
+
+    expect(DB::table($owner->table)->count())->toBe($before)
+        ->and($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The budget field is required.']);
+
+    $page->fillForm(customFieldValuesFormState([$field->key => '0']))
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect($owner->latestRecord()->custom_field_values)->toBe([$field->key => '0.00']);
+})->with('owners');
+
+test('the edit form keeps a stored amount on save', function (string $owner) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Budget', 'type' => 'money']);
+    $record = $owner->record([$field->key => '1250.50']);
+
+    Livewire::test($owner->editPage, ['record' => $record->getKey()])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($record->fresh()->custom_field_values)->toBe([$field->key => '1250.50']);
+})->with('owners');
+
+test('a forged or wrong money amount is refused and nothing is written', function (string $owner, mixed $forged, string $message) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field(['name' => 'Budget', 'type' => 'money']);
+    $before = DB::table($owner->table)->count();
+
+    $page = addCustomFieldsToForm(Livewire::test($owner->createPage)->fillForm($owner->formData()), [$field->key])
+        ->fillForm([...$owner->formData(), ...customFieldValuesFormState([$field->key => $forged])])
+        ->call('create');
+
+    expect($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe([$message])
+        ->and(DB::table($owner->table)->count())->toBe($before);
+})->with('owners')->with([
+    'negative' => ['-0.01', 'Enter an amount of 0 or more with at most 2 decimals.'],
+    'three decimals' => ['12.345', 'Enter an amount of 0 or more with at most 2 decimals.'],
+    'text' => ['abc', 'Enter an amount of 0 or more with at most 2 decimals.'],
+    'exponent' => ['1e3', 'Enter an amount of 0 or more with at most 2 decimals.'],
+    'array' => [['12'], 'The budget field must be a single value.'],
+    'above the maximum' => ['100000000', "The amount can't be more than 99,999,999.99."],
 ]);

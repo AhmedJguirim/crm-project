@@ -121,6 +121,7 @@ describe('round trip', function () {
             ->and($values[$fields['select']->key])->toBe('Monthly')
             ->and($values[$fields['multiselect']->key])->toEqual(['laravel', 'php'])
             ->and($values[$fields['boolean']->key])->toBeTrue()
+            ->and($values[$fields['money']->key])->toBe('1250.50')
             ->and($values)->not->toHaveKey($trashed->key);
     });
 
@@ -177,6 +178,17 @@ describe('template file', function () {
             ->and($rows[1][19]->format('Y H:i:s'))->toBe(now()->year.' 00:00:00')
             ->and($rows[1][20])->toBe(42)
             ->and($rows[1][21])->toBe('+33612345678');
+    });
+
+    it('writes the money example as a number cell, not as text', function () {
+        templateField($this->org->id, 'money', 'Budget', 1);
+
+        $path = ContactImportTemplate::forOrganization($this->org->id)->writeXlsx();
+        $rows = SimpleExcelReader::create($path, 'xlsx')->noHeaderRow()->take(2)->getRows()->values()->all();
+
+        unlink($path);
+
+        expect($rows[1][19])->toBe(1250.5);
     });
 
     it('formats the text and date columns, including the empty rows below the example', function () {

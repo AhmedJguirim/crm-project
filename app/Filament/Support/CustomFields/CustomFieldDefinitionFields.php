@@ -39,6 +39,7 @@ class CustomFieldDefinitionFields
         'select' => 'Select (Dropdown)',
         'multiselect' => 'Multi-Select',
         'boolean' => 'Yes / No',
+        'money' => 'Money',
     ];
 
     /** @var array<int, string> */

@@ -142,6 +142,7 @@ class ContactImportTemplate
 
         return match ($field->type) {
             'number' => (int) $example,
+            'money' => (float) $example,
             'date' => $this->dateCellValue($example),
             default => $example,
         };
@@ -182,6 +183,7 @@ class ContactImportTemplate
 
         $fieldStyle = fn (CustomField|CompanyCustomField $field): ?Style => match ($field->type) {
             'number' => null,
+            'money' => null,
             'date' => $date,
             default => $text,
         };

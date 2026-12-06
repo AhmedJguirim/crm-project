@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\Currency;
 use App\Filament\Resources\CompanyCustomFields\Pages\CreateCompanyCustomField;
 use App\Filament\Resources\CompanyCustomFields\Pages\EditCompanyCustomField;
 use App\Filament\Resources\CustomFields\Pages\CreateCustomField;
@@ -131,6 +132,24 @@ test('formatValue shows a yes/no answer as Yes or No and nothing when not set', 
             ->and($field->formatValue(false))->toBe('No')
             ->and($field->formatValue(null))->toBeNull();
     }
+});
+
+test('formatValue shows a money amount in the currency of the organization', function (Currency $currency, string $stored, string $shown) {
+    $this->org->update(['currency' => $currency]);
+    Filament::setTenant($this->org->fresh());
+
+    foreach ([CustomField::factory()->make(['type' => 'money']), CompanyCustomField::factory()->make(['type' => 'money'])] as $field) {
+        expect($field->formatValue($stored))->toBe($shown)
+            ->and($field->formatValue(null))->toBeNull();
+    }
+})->with([
+    'dinar' => [Currency::Tnd, '1250.50', "TND\u{A0}1,250.50"],
+    'euro' => [Currency::Eur, '1250.50', '€1,250.50'],
+    'zero dollars' => [Currency::Usd, '0.00', '$0.00'],
+]);
+
+test('formatValue shows a stored money value that is not a number as it is', function () {
+    expect(CustomField::factory()->make(['type' => 'money'])->formatValue('n/a'))->toBe('n/a');
 });
 
 test('whereCustomFieldValue matches scalar, numeric and array values', function () {

@@ -5,6 +5,7 @@ namespace App\Services\Imports;
 use App\Models\CompanyCustomField;
 use App\Models\CustomField;
 use App\Support\CsvDialect;
+use App\Support\MoneyLimit;
 use BackedEnum;
 use DateTime;
 use DateTimeInterface;
@@ -46,6 +47,7 @@ class ImportCellParser
             'multiselect' => $this->parseMultiselectValue($field, $raw),
             'select' => $this->parseSelectValue($field, trim($raw)),
             'boolean' => $this->yesNoFromCell($raw),
+            'money' => $this->parseMoney($raw),
             default => trim($raw),
         };
     }
@@ -70,6 +72,27 @@ class ImportCellParser
         }
 
         return is_numeric($raw) ? (float) $raw : null;
+    }
+
+    /**
+     * An amount from 0 to MoneyLimit::MAX with at most 2 decimals, as a 2-decimal string, or null. A tiny float error is
+     * tolerated because an .xlsx amount is read back as a float (99999999.99 reads as 99999999.9899999946).
+     */
+    public function parseMoney(string $raw): ?string
+    {
+        $number = $this->parseNumber(trim($raw));
+
+        if ($number === null) {
+            return null;
+        }
+
+        $rounded = round($number, 2);
+
+        if (abs($number - $rounded) > 0.000001 || $rounded < 0 || $rounded > MoneyLimit::MAX) {
+            return null;
+        }
+
+        return number_format($rounded, 2, '.', '');
     }
 
     public function formatDate(string $raw): ?string
@@ -237,6 +260,7 @@ class ImportCellParser
                 ->take(2)
                 ->implode(self::MULTI_VALUE_JOINER),
             'boolean' => 'Yes',
+            'money' => '1250.50',
             default => 'Some text',
         };
     }

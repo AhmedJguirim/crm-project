@@ -444,3 +444,38 @@ test('a forged unique flag on a yes/no contact field is not stored', function ()
 
     expect($forced->fresh()->unique)->toBeFalse();
 });
+
+test('an admin creates a money contact custom field', function () {
+    Livewire::test(CreateCustomField::class)
+        ->assertFormFieldExists('type', fn (Select $field): bool => ($field->getOptions()['money'] ?? null) === 'Money')
+        ->fillForm(['name' => 'Budget', 'type' => 'money'])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $field = CustomField::where('name', 'Budget')->firstOrFail();
+
+    expect($field->type)->toBe('money')
+        ->and($field->unique)->toBeFalse()
+        ->and($field->required)->toBeFalse();
+});
+
+test('the unique toggle is hidden for a money contact field', function () {
+    Livewire::test(CreateCustomField::class)
+        ->fillForm(['type' => 'money'])
+        ->assertFormFieldHidden('unique')
+        ->fillForm(['type' => 'number'])
+        ->assertFormFieldVisible('unique');
+});
+
+test('a forged unique flag on a money contact field is not stored', function () {
+    Livewire::test(CreateCustomField::class)
+        ->fillForm(['name' => 'Budget', 'type' => 'money', 'unique' => true])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(CustomField::where('name', 'Budget')->firstOrFail()->unique)->toBeFalse();
+
+    $forced = CustomField::factory()->create(['organization_id' => $this->org->id, 'type' => 'money', 'unique' => true]);
+
+    expect($forced->fresh()->unique)->toBeFalse();
+});
