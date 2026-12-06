@@ -20,7 +20,7 @@ test('the widget renders the table', function () {
     Livewire::test(RevenueByClientWidget::class, ['pageFilters' => null])
         ->assertSee('Revenue by client')
         ->assertSee('Top client: Northwind, 41% of the revenue collected this month.')
-        ->assertSee("An invoice counts for the company of its deal, else for its contact's company when the contact has exactly one, else for the contact.")
+        ->assertSee("An invoice counts for the company it is billed to, else for the company of its deal, else for its contact's company when the contact has exactly one, else for the contact.")
         ->assertSee(['Client', 'Collected (net of tax)', 'Share', 'Outstanding (tax incl.)'])
         ->assertSee('Revenue collected this month, net of tax (payments minus refunds, without the tax they include), and the balance still owed today, tax included, by client.')
         ->assertSeeHtmlInOrder(['Northwind', 'Umbrella (deleted)', 'Ivan Ivanov', 'Zoe Zimmer', 'Initech', 'Total'])

@@ -38,6 +38,7 @@ use App\Filament\Widgets\Reports\StageConversionWidget;
 use App\Filament\Widgets\Reports\TeamActivityWidget;
 use App\Filament\Widgets\RevenueByMonthWidget;
 use App\Models\Activity;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
@@ -96,7 +97,7 @@ function guardedAttentionDeals(int $from, int $to): void
 }
 
 /**
- * One sent invoice per number, each with its own contact, due on a past November day.
+ * One sent invoice per number, each with its own contact and billed company, due on a past November day.
  */
 function guardedOverdueInvoices(int $from, int $to): void
 {
@@ -104,10 +105,12 @@ function guardedOverdueInvoices(int $from, int $to): void
 
     foreach (range($from, $to) as $i) {
         $contact = Contact::factory()->create(['organization_id' => $organization->id, 'name' => "Guard Contact {$i}"]);
+        $company = Company::factory()->create(['organization_id' => $organization->id, 'name' => "Guard Company {$i}"]);
 
         Invoice::factory()->create([
             'organization_id' => $organization->id,
             'contact_id' => $contact->id,
+            'company_id' => $company->id,
             'invoice_number' => "INV-G{$i}",
             'status' => InvoiceStatus::Sent,
             'amount' => 100,
@@ -768,7 +771,7 @@ test('the dashboard runs the same number of queries with 2 and 9 records', funct
 
             return $component;
         },
-        ['INV-G5', 'Guard Contact 5'],
+        ['INV-G5', 'Guard Contact 5', 'Guard Company 5'],
     ],
     'my tasks' => [
         fn (): Closure => fn (int $from, int $to) => guardedMyTasks($from, $to),

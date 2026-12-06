@@ -5,6 +5,7 @@ use App\Enums\OrganizationRole;
 use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Filament\Resources\Invoices\Pages\ListInvoices;
 use App\Filament\Widgets\OverdueInvoicesWidget;
+use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\User;
@@ -179,4 +180,58 @@ test('a forged array table search is turned into an empty search', function () {
         ->set('tableSearch', ['x'])
         ->assertSuccessful()
         ->assertSet('tableSearch', '');
+});
+
+test('a company-only invoice shows its company and a dash for the contact', function () {
+    $globex = Company::factory()->create(['organization_id' => $this->org->id, 'name' => 'Globex']);
+    $invoice = Invoice::factory()->billedToCompany($globex)->create([
+        'invoice_number' => 'INV-C1',
+        'status' => InvoiceStatus::Sent,
+        'amount' => 300,
+        'amount_paid' => 0,
+        'paid_at' => null,
+        'due_at' => '2026-02-10',
+    ]);
+
+    Livewire::test(OverdueInvoicesWidget::class)
+        ->assertCanSeeTableRecords([$invoice])
+        ->assertTableColumnStateSet('contact.name', null, $invoice)
+        ->assertSeeInOrder(['INV-C1', 'Globex', '—', '$300.00', 'Feb 10, 2026', '11 days']);
+});
+
+test('a deleted billed company is marked', function () {
+    $umbrella = Company::factory()->create(['organization_id' => $this->org->id, 'name' => 'Umbrella']);
+    $invoice = Invoice::factory()->billedToCompany($umbrella)->create([
+        'contact_id' => Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Ingrid Svensson'])->id,
+        'invoice_number' => 'INV-C2',
+        'status' => InvoiceStatus::Overdue,
+        'amount' => 100,
+        'amount_paid' => 0,
+        'paid_at' => null,
+        'due_at' => '2026-02-13',
+    ]);
+    $umbrella->delete();
+
+    Livewire::test(OverdueInvoicesWidget::class)
+        ->assertCanSeeTableRecords([$invoice])
+        ->assertSeeInOrder(['INV-C2', 'Umbrella (deleted)', 'Ingrid Svensson']);
+});
+
+test('an invoice without a company shows a dash in the company cell', function () {
+    $invoice = ($this->lateInvoice)('INV-NC', InvoiceStatus::Sent, 100, 0, '2026-02-10');
+
+    Livewire::test(OverdueInvoicesWidget::class)
+        ->assertTableColumnStateSet('company.name', null, $invoice)
+        ->assertSeeInOrder(['INV-NC', '—', 'Ingrid Svensson']);
+});
+
+test('another organization company never shows on a forged company id', function () {
+    $other = User::factory()->onboardingCompleted()->withPersonalOrganization()->create()->personalOrganization();
+    $hooli = Company::factory()->create(['organization_id' => $other->id, 'name' => 'Hooli']);
+    $invoice = ($this->lateInvoice)('INV-F', InvoiceStatus::Sent, 100, 0, '2026-02-10');
+    Invoice::query()->whereKey($invoice->id)->toBase()->update(['company_id' => $hooli->id]);
+
+    Livewire::test(OverdueInvoicesWidget::class)
+        ->assertCanSeeTableRecords([$invoice])
+        ->assertDontSee('Hooli');
 });

@@ -32,7 +32,7 @@ class OverdueInvoicesWidget extends TableWidget
     public function table(Table $table): Table
     {
         return $table
-            ->query(fn (): Builder => Invoice::query()->overdue()->with('contact')->orderBy('due_at')->orderBy('id'))
+            ->query(fn (): Builder => Invoice::query()->overdue()->with(['contact', 'company'])->orderBy('due_at')->orderBy('id'))
             ->heading('Oldest overdue invoices')
             ->columns([
                 TextColumn::make('invoice_number')
@@ -40,6 +40,11 @@ class OverdueInvoicesWidget extends TableWidget
                     ->url(fn (Invoice $record): ?string => InvoiceResource::canView($record)
                         ? InvoiceResource::getUrl('view', ['record' => $record])
                         : null),
+
+                TextColumn::make('company.name')
+                    ->label('Company')
+                    ->formatStateUsing(fn (Invoice $record): ?string => $record->companyLabel())
+                    ->placeholder('—'),
 
                 TextColumn::make('contact.name')
                     ->label('Contact')
