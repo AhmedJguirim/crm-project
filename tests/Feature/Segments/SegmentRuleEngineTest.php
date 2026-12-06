@@ -321,6 +321,11 @@ describe('conditions', function () {
             fn () => ['values' => ['tag1', 'tag3']],
             SegmentConditionType::CustomField, SegmentOperator::ContainsAllOf,
         ],
+        'yes/no custom field' => [
+            fn () => ['type' => 'custom_field', 'field' => CustomField::factory()->for($this->org)->create(['type' => 'boolean'])->key, 'operator' => 'is_yes'],
+            fn () => [],
+            SegmentConditionType::CustomField, SegmentOperator::IsYes,
+        ],
         'tags' => [
             fn () => ['type' => 'tags', 'operator' => 'has_any_of', 'values' => [($this->tag = Tag::factory()->for($this->org)->create())->id]],
             fn () => ['values' => [$this->tag->id]],
@@ -395,14 +400,40 @@ describe('conditions', function () {
             ->assertFormFieldExists('operator', fn ($field): bool => array_keys($field->getOptions()) === ['is', 'is_not', 'is_any_of', 'is_none_of', 'is_blank', 'is_not_blank']);
     });
 
-    it('does not offer a yes/no custom field in the field list yet', function () {
+    it('offers a yes/no custom field with its own operators', function () {
         $text = CustomField::factory()->for($this->org)->create(['name' => 'Industry', 'type' => 'text']);
         $yesNo = CustomField::factory()->for($this->org)->create(['name' => 'Newsletter', 'type' => 'boolean']);
 
         ruleEngine(ruleEngineSegment([new SegmentRuleData('rule-1', 'Rule', [])]))
             ->mountAction(TestAction::make('addCondition')->arguments(['rule' => 'rule-1']))
             ->fillForm(['type' => 'custom_field'])
-            ->assertFormFieldExists('field', fn ($field): bool => array_key_exists($text->key, $field->getOptions()) && ! array_key_exists($yesNo->key, $field->getOptions()));
+            ->assertFormFieldExists('field', fn ($field): bool => array_key_exists($text->key, $field->getOptions()) && array_key_exists($yesNo->key, $field->getOptions()))
+            ->fillForm(['field' => $yesNo->key])
+            ->assertFormFieldExists('operator', fn ($field): bool => array_keys($field->getOptions()) === ['is_yes', 'is_no', 'is_blank', 'is_not_blank']);
+    });
+
+    it('refuses a yes/no operator on a text custom field and stores nothing', function () {
+        $text = CustomField::factory()->for($this->org)->create(['name' => 'Industry', 'type' => 'text']);
+        $segment = ruleEngineSegment([new SegmentRuleData('rule-1', 'Rule', [])]);
+
+        ruleEngine($segment)
+            ->callAction(TestAction::make('addCondition')->arguments(['rule' => 'rule-1']), ['type' => 'custom_field', 'field' => $text->key, 'operator' => 'is_yes'])
+            ->assertHasActionErrors(['operator']);
+
+        expect($segment->fresh()->workingRules()->sole()->conditions)->toBe([]);
+    });
+
+    it('previews a yes/no condition and shows no value input', function () {
+        $yesNo = CustomField::factory()->for($this->org)->create(['name' => 'Newsletter', 'type' => 'boolean']);
+        Contact::factory()->for($this->org)->withCustomFields([$yesNo->key => true])->create();
+        Contact::factory()->for($this->org)->withCustomFields([$yesNo->key => false])->create();
+        Contact::factory()->for($this->org)->create();
+
+        ruleEngine(ruleEngineSegment([new SegmentRuleData('rule-1', 'Rule', [])]))
+            ->mountAction(TestAction::make('addCondition')->arguments(['rule' => 'rule-1']))
+            ->fillForm(['type' => 'custom_field', 'field' => $yesNo->key, 'operator' => 'is_yes'])
+            ->assertMountedActionModalSee('This condition matches 1 contact.')
+            ->assertMountedActionModalDontSee('Contacts with no value for this field also match.');
     });
 
     it('tells that negative operators also match contacts with no value', function () {

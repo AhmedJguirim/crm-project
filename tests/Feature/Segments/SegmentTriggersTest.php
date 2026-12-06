@@ -111,6 +111,24 @@ it('re-evaluates a contact against every published segment of its organization o
         ->and($draft->contacts()->count())->toBe(0);
 });
 
+it('keeps a yes/no segment membership in step with contact edits', function () {
+    $newsletter = CustomField::factory()->for($this->org)->create(['name' => 'Newsletter', 'type' => 'boolean']);
+    $segment = Segment::factory()->for($this->org)->published()->withRules([
+        new SegmentRuleData('rule-1', 'Subscribed', [
+            SegmentConditionData::make(SegmentConditionType::CustomField, $newsletter->key, SegmentOperator::IsYes),
+        ]),
+    ])->create();
+    $contact = Contact::factory()->for($this->org)->withCustomFields([$newsletter->key => false])->create();
+
+    expect($segment->contacts()->count())->toBe(0);
+
+    $contact->update(['custom_field_values' => [$newsletter->key => true]]);
+    expect($segment->contacts()->pluck('contacts.id')->all())->toBe([$contact->id]);
+
+    $contact->update(['custom_field_values' => []]);
+    expect($segment->contacts()->count())->toBe(0);
+});
+
 it('does nothing for a contact that no longer exists', function () {
     Segment::factory()->for($this->org)->published()->create();
 

@@ -88,9 +88,7 @@ class SegmentFieldCatalog
 
         return match ($condition->type) {
             SegmentConditionType::Attribute => ContactAttribute::tryFrom((string) $condition->field)?->fieldKind(),
-            SegmentConditionType::CustomField => ($field = $this->customField($condition->field)) && $field->type !== 'boolean'
-                ? SegmentFieldKind::fromCustomFieldType($field->type)
-                : null,
+            SegmentConditionType::CustomField => ($field = $this->customField($condition->field)) ? SegmentFieldKind::fromCustomFieldType($field->type) : null,
             default => null,
         };
     }

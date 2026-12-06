@@ -9,6 +9,7 @@ use App\Enums\ContactStatus;
 use App\Enums\DealStatus;
 use App\Enums\LeadSource;
 use App\Enums\SegmentConditionType;
+use App\Enums\SegmentFieldKind;
 use App\Enums\SegmentOperator;
 use App\Models\Activity;
 use App\Models\Company;
@@ -20,6 +21,7 @@ use App\Models\Organization;
 use App\Models\Tag;
 use App\Models\User;
 use App\Services\Deals\DefaultPipeline;
+use App\Services\Segments\Conditions\CustomFieldConditionCompiler;
 use App\Services\Segments\SegmentQueryBuilder;
 use App\Support\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
@@ -595,6 +597,67 @@ describe('more custom field types', function () {
         'text area contains across lines' => ['textarea', SegmentOperator::Contains, 'the conference', []],
         'text area ends with' => ['textarea', SegmentOperator::EndsWith, 'conference', ['A']],
     ]);
+});
+
+describe('yes/no custom fields', function () {
+    beforeEach(function () {
+        $this->newsletter = CustomField::factory()->for($this->org)->create(['name' => 'Newsletter', 'type' => 'boolean']);
+        $other = CustomField::factory()->for($this->org)->create(['type' => 'text']);
+
+        Contact::factory()->for($this->org)->withCustomFields([$this->newsletter->key => true])->create(['name' => 'A']);
+        Contact::factory()->for($this->org)->withCustomFields([$this->newsletter->key => false])->create(['name' => 'B']);
+        Contact::factory()->for($this->org)->withCustomFields([$other->key => 'x'])->create(['name' => 'C']);
+        Contact::factory()->for($this->org)->create(['name' => 'D']);
+    });
+
+    it('matches each operator against the right contacts', function (SegmentOperator $operator, array $expected) {
+        expect(segmentMatches($this->org, segmentCondition(SegmentConditionType::CustomField, $this->newsletter->key, $operator)))
+            ->toBe($expected);
+    })->with([
+        'is yes' => [SegmentOperator::IsYes, ['A']],
+        'is no' => [SegmentOperator::IsNo, ['B']],
+        'is blank' => [SegmentOperator::IsBlank, ['C', 'D']],
+        'is not blank' => [SegmentOperator::IsNotBlank, ['A', 'B']],
+    ]);
+
+    it('never reads an unanswered field as no', function () {
+        $matches = fn (SegmentOperator $operator): array => segmentMatches($this->org, segmentCondition(SegmentConditionType::CustomField, $this->newsletter->key, $operator));
+
+        expect($matches(SegmentOperator::IsNo))->not->toContain('C', 'D')
+            ->and(array_merge($matches(SegmentOperator::IsYes), $matches(SegmentOperator::IsNo), $matches(SegmentOperator::IsBlank)))->toHaveCount(4);
+    });
+
+    it('treats a stored null as blank and a string "true" as neither yes nor no', function () {
+        Contact::factory()->for($this->org)->withCustomFields([$this->newsletter->key => null])->create(['name' => 'E']);
+        Contact::factory()->for($this->org)->withCustomFields([$this->newsletter->key => 'true'])->create(['name' => 'F']);
+
+        $matches = fn (SegmentOperator $operator): array => segmentMatches($this->org, segmentCondition(SegmentConditionType::CustomField, $this->newsletter->key, $operator));
+
+        expect($matches(SegmentOperator::IsYes))->toBe(['A'])
+            ->and($matches(SegmentOperator::IsNo))->toBe(['B'])
+            ->and($matches(SegmentOperator::IsBlank))->toBe(['C', 'D', 'E'])
+            ->and($matches(SegmentOperator::IsNotBlank))->toBe(['A', 'B', 'F']);
+    });
+
+    it('matches nobody for a text operator stored on a yes/no field', function () {
+        expect(segmentMatches($this->org, segmentCondition(SegmentConditionType::CustomField, $this->newsletter->key, SegmentOperator::Is, ['value' => 'true'])))
+            ->toBe([]);
+    });
+
+    it('refuses a text operator that reaches the compiler for a yes/no field', function () {
+        $condition = segmentCondition(SegmentConditionType::CustomField, $this->newsletter->key, SegmentOperator::Contains, ['value' => 'true']);
+
+        expect(fn () => (new CustomFieldConditionCompiler('UTC'))->apply(Contact::query(), $condition, SegmentFieldKind::Boolean))
+            ->toThrow(InvalidArgumentException::class, 'is not supported');
+    });
+
+    it('does not match another organization\'s contacts', function () {
+        $otherOrg = Organization::factory()->create();
+        app(TenantContext::class)->run($otherOrg->id, fn () => Contact::factory()->for($otherOrg)->withCustomFields([$this->newsletter->key => true])->create(['name' => 'Z']));
+
+        expect(segmentMatches($this->org, segmentCondition(SegmentConditionType::CustomField, $this->newsletter->key, SegmentOperator::IsYes)))
+            ->toBe(['A']);
+    });
 });
 
 describe('text matching details', function () {

@@ -48,7 +48,22 @@ class CustomFieldConditionCompiler implements SegmentConditionCompiler
             ),
             SegmentFieldKind::Select => $this->applySelectOperator($query, $condition, $text, $scalarBlank),
             SegmentFieldKind::MultiSelect => $this->applyMultiSelectOperator($query, $condition, $json),
+            SegmentFieldKind::Boolean => $this->applyBooleanOperator($query, $condition, $json),
             default => $this->applyTextOperator($query, $condition, $text, $scalarBlank),
+        };
+    }
+
+    private function applyBooleanOperator(Builder $query, SegmentConditionData $condition, string $json): void
+    {
+        match ($condition->operator) {
+            SegmentOperator::IsYes => $query->whereRaw("{$json} = 'true'::jsonb"),
+            SegmentOperator::IsNo => $query->whereRaw("{$json} = 'false'::jsonb"),
+            SegmentOperator::IsBlank, SegmentOperator::IsNotBlank => $this->applyBlankOperator(
+                $query,
+                $condition,
+                "({$json} IS NULL OR {$json} = 'null'::jsonb)",
+            ),
+            default => throw $this->unsupported($condition),
         };
     }
 

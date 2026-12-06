@@ -14,6 +14,8 @@ enum SegmentOperator: string implements HasLabel
     case EndsWith = 'ends_with';
     case IsBlank = 'is_blank';
     case IsNotBlank = 'is_not_blank';
+    case IsYes = 'is_yes';
+    case IsNo = 'is_no';
     case IsFromDomain = 'is_from_domain';
     case IsNotFromDomain = 'is_not_from_domain';
     case EqualTo = 'equal_to';
@@ -66,6 +68,8 @@ enum SegmentOperator: string implements HasLabel
             self::EndsWith => 'ends with',
             self::IsBlank => 'is blank',
             self::IsNotBlank => 'is not blank',
+            self::IsYes => 'is yes',
+            self::IsNo => 'is no',
             self::IsFromDomain => 'is from domain',
             self::IsNotFromDomain => 'is not from domain',
             self::EqualTo => 'is equal to',
@@ -114,6 +118,8 @@ enum SegmentOperator: string implements HasLabel
         return match ($this) {
             self::IsBlank,
             self::IsNotBlank,
+            self::IsYes,
+            self::IsNo,
             self::HasNoTags,
             self::HasAnyTags,
             self::HasNoCompany,

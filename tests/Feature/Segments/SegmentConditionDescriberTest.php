@@ -58,6 +58,14 @@ it('describes conditions as readable sentences', function (Closure $condition, s
         fn () => SegmentConditionData::make(SegmentConditionType::CustomField, CustomField::factory()->for($this->org)->create(['name' => 'Birthday', 'type' => 'date'])->key, SegmentOperator::DayAndMonthIs, ['month' => 3, 'day' => 14]),
         'If the contact Birthday day and month is 14 March',
     ],
+    'yes/no is yes' => [
+        fn () => SegmentConditionData::make(SegmentConditionType::CustomField, CustomField::factory()->for($this->org)->create(['name' => 'Newsletter', 'type' => 'boolean'])->key, SegmentOperator::IsYes),
+        'If the contact Newsletter is yes',
+    ],
+    'yes/no is no' => [
+        fn () => SegmentConditionData::make(SegmentConditionType::CustomField, CustomField::factory()->for($this->org)->create(['name' => 'Newsletter', 'type' => 'boolean'])->key, SegmentOperator::IsNo),
+        'If the contact Newsletter is no',
+    ],
     'tags' => [
         fn () => SegmentConditionData::make(SegmentConditionType::Tags, null, SegmentOperator::HasAllOf, ['values' => [Tag::factory()->for($this->org)->create(['name' => 'VIP'])->id, 999999]]),
         'If the contact has all of VIP, 999999 (deleted)',

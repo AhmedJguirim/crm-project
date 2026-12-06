@@ -13,6 +13,7 @@ enum SegmentFieldKind: string
     case Date = 'date';
     case Select = 'select';
     case MultiSelect = 'multiselect';
+    case Boolean = 'boolean';
     case Tags = 'tags';
     case Company = 'company';
     case Activity = 'activity';
@@ -26,6 +27,7 @@ enum SegmentFieldKind: string
             'date' => self::Date,
             'select' => self::Select,
             'multiselect' => self::MultiSelect,
+            'boolean' => self::Boolean,
             default => self::Text,
         };
     }
@@ -88,6 +90,12 @@ enum SegmentFieldKind: string
                 SegmentOperator::ContainsAllOf,
                 SegmentOperator::ContainsNoneOf,
                 SegmentOperator::DoesNotContainAllOf,
+                SegmentOperator::IsBlank,
+                SegmentOperator::IsNotBlank,
+            ],
+            self::Boolean => [
+                SegmentOperator::IsYes,
+                SegmentOperator::IsNo,
                 SegmentOperator::IsBlank,
                 SegmentOperator::IsNotBlank,
             ],

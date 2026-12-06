@@ -100,14 +100,18 @@ it('maps custom field types to the right operators', function (string $type, arr
     'date' => ['date', ['date']],
     'select' => ['select', ['select']],
     'multi-select' => ['multiselect', ['multiselect']],
-    'yes/no' => ['boolean', [null]],
+    'yes/no' => ['boolean', ['boolean']],
 ]);
 
-it('treats a condition on a yes/no field as incomplete until yes/no operators exist', function (SegmentOperator $operator, array $value) {
+it('completes yes/no conditions only with the yes/no operators', function (SegmentOperator $operator, array $value, bool $complete) {
     $field = CustomField::factory()->for($this->org)->create(['type' => 'boolean']);
 
-    expect($this->catalog->isConditionComplete(catalogCondition(SegmentConditionType::CustomField, $field->key, $operator, $value)))->toBeFalse();
+    expect($this->catalog->isConditionComplete(catalogCondition(SegmentConditionType::CustomField, $field->key, $operator, $value)))->toBe($complete);
 })->with([
-    'is blank' => [SegmentOperator::IsBlank, []],
-    'is true' => [SegmentOperator::Is, ['value' => 'true']],
+    'is yes' => [SegmentOperator::IsYes, [], true],
+    'is no' => [SegmentOperator::IsNo, [], true],
+    'is blank' => [SegmentOperator::IsBlank, [], true],
+    'is not blank' => [SegmentOperator::IsNotBlank, [], true],
+    'forged text-style is' => [SegmentOperator::Is, ['value' => 'true'], false],
+    'forged text-style contains' => [SegmentOperator::Contains, ['value' => 'true'], false],
 ]);
