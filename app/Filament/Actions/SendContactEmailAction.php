@@ -42,7 +42,8 @@ use Throwable;
  * company page, FEAT-196 on View contact and View deal: contacts sharing a company with the contact, or contacts of
  * the deal's company). The recipients are never taken from the form data. Up to `ContactMailAttachments::MAX_FILES`
  * files can be attached (FEAT-193): the field keeps them as temporary uploads, and `send()` checks them again on the
- * server before anything is written or counted.
+ * server before anything is written or counted. Attachments are scanned by ClamAV after the mail limits are claimed
+ * (FEAT-199).
  */
 final class SendContactEmailAction
 {
@@ -290,6 +291,16 @@ final class SendContactEmailAction
         if ($refusal !== null) {
             SecurityLog::refusal('contact_mail.refused', $context + ['reason' => 'limit']);
             self::refuse('Too many emails', $refusal);
+
+            return;
+        }
+
+        $scanProblem = $attachments === [] ? null : ContactMailAttachments::scanProblem($attachments);
+
+        if ($scanProblem !== null) {
+            ContactMailLimits::release($contact->organization, $user, $recipients);
+            SecurityLog::refusal('contact_mail.refused', $context + ['reason' => $scanProblem['reason']] + ($scanProblem['signature'] === null ? [] : ['signature' => $scanProblem['signature']]));
+            self::refuse('Email not sent', $scanProblem['message']);
 
             return;
         }

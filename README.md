@@ -31,7 +31,7 @@ The project is still in active development and not yet ready for production use.
 
 ## Installation
 
-Requirements: PHP 8.4, Composer, Node.js and npm, PostgreSQL and Redis.
+Requirements: PHP 8.4, Composer, Node.js and npm, PostgreSQL and Redis, and ClamAV (`composer setup` installs it on Debian/Ubuntu through `setup-antivirus.sh`; it asks for your sudo password).
 
 Redis must run with `maxmemory-policy noeviction` (the Redis default): queues, Horizon, login lockouts and rate limits share it, and an eviction policy would silently drop them. `php artisan security:check-redis` checks it, and `deploy.sh` runs that check on every deploy.
 

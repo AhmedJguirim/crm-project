@@ -39,6 +39,8 @@ final class ContactEmails
     public const int MAX_CC = 5;
 
     /**
+     * The caller scans the attachments first (`ContactMailAttachments::scanProblem()`, FEAT-199).
+     *
      * @param  list<Contact>  $ccContacts  the contacts to copy (Cc): their own addresses are read here, never supplied
      * @param  list<TemporaryUploadedFile>  $attachments  the uploads to attach, checked here with `ContactMailAttachments::problem()`
      *

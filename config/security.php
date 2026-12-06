@@ -45,4 +45,16 @@ return [
          */
         'enabled' => env('SECURITY_QUEUE_WAIT_ALERT_ENABLED', true),
     ],
+    'antivirus' => [
+        /*
+         * Virus scan of the Send email attachments (FEAT-199) by the ClamAV daemon (clamd) over its unix socket, before
+         * the email is queued. setup-antivirus.sh installs it on Debian/Ubuntu. When clamd cannot answer, `refuse`
+         * (the default) stops an email that has attachments; only the exact value `allow` sends it and logs it as not
+         * scanned. Any other value behaves as `refuse`.
+         */
+        'enabled' => env('ANTIVIRUS_ENABLED', true),
+        'socket' => env('ANTIVIRUS_CLAMD_SOCKET', 'unix:///var/run/clamav/clamd.ctl'),
+        'timeout_seconds' => (int) env('ANTIVIRUS_TIMEOUT_SECONDS', 10),
+        'when_unavailable' => env('ANTIVIRUS_WHEN_UNAVAILABLE', 'refuse'),
+    ],
 ];

@@ -2,6 +2,8 @@
 
 namespace App\Support\Mail;
 
+use App\Support\Security\SecurityLog;
+use App\Support\Security\VirusScanner;
 use finfo;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -141,6 +143,60 @@ final class ContactMailAttachments
             if ($problem !== null) {
                 return $problem;
             }
+        }
+
+        return null;
+    }
+
+    /**
+     * Scans the uploaded files with ClamAV (FEAT-199), after `problem()` accepted them, and returns why they cannot be
+     * sent, or null. Nothing is scanned when `security.antivirus.enabled` is not true or no item is an upload. An infected
+     * file is deleted at once and stops the loop (reason `virus`, with the cleaned signature, which is logged and never
+     * shown). When clamd cannot answer, the reason is `scanner_unavailable` unless `when_unavailable` is exactly `allow`:
+     * then one `contact_mail.attachment_not_scanned` warning is logged, scanning stops and the files pass.
+     *
+     * @param  array<array-key, mixed>  $files
+     * @return array{reason: 'virus'|'scanner_unavailable', message: string, signature: ?string}|null
+     */
+    public static function scanProblem(array $files): ?array
+    {
+        if (config('security.antivirus.enabled') !== true) {
+            return null;
+        }
+
+        foreach ($files as $file) {
+            if (! $file instanceof TemporaryUploadedFile) {
+                continue;
+            }
+
+            $result = app(VirusScanner::class)->scan((string) $file->getRealPath());
+
+            if ($result->isInfected()) {
+                $name = self::displayName($file->getClientOriginalName());
+                rescue(fn (): bool => $file->delete());
+
+                return [
+                    'reason' => 'virus',
+                    'message' => "{$name} looks like it contains a virus, so the email was not sent. Remove the file and try again.",
+                    'signature' => $result->signature,
+                ];
+            }
+
+            if ($result->isClean()) {
+                continue;
+            }
+
+            if (config('security.antivirus.when_unavailable') !== 'allow') {
+                return [
+                    'reason' => 'scanner_unavailable',
+                    'message' => 'The virus scan of the attachments is not available right now, so the email was not sent. Try again in a few minutes, or send the email without attachments.',
+                    'signature' => null,
+                ];
+            }
+
+            SecurityLog::warning('contact_mail.attachment_not_scanned', auth()->user(), ['file_count' => count($files)]);
+
+            return null;
         }
 
         return null;
