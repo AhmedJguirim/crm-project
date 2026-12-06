@@ -6,6 +6,7 @@ use App\Enums\Currency;
 use App\Enums\InvoiceStatus;
 use App\Models\Address;
 use App\Models\Company;
+use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\Organization;
 use App\Support\LocalTime;
@@ -63,7 +64,7 @@ class InvoiceObserver
     }
 
     /**
-     * Takes the organization from the tenant context, then from the contact, then from the company (read outside the tenant scope, which is empty without a tenant), when the invoice has none.
+     * Takes the organization from the tenant context, then from the contact, then from the company (both read outside the tenant scope, which is empty without a tenant), when the invoice has none.
      */
     private function resolveOrganization(Invoice $invoice): void
     {
@@ -71,8 +72,8 @@ class InvoiceObserver
             $invoice->organization_id = $organizationId;
         }
 
-        if (! $invoice->organization_id && $invoice->contact) {
-            $invoice->organization_id = $invoice->contact->organization_id;
+        if (! $invoice->organization_id && $invoice->contact_id) {
+            $invoice->organization_id = Contact::withTrashed()->withoutGlobalScope('organization')->whereKey($invoice->contact_id)->value('organization_id');
         }
 
         if (! $invoice->organization_id && $invoice->company_id) {

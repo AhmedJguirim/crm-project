@@ -162,6 +162,85 @@ test('the organization is taken from the company when there is no tenant and no 
     expect($invoice->fresh()->organization_id)->toBe($this->acme->id);
 });
 
+test('BUG-109: the organization is taken from the contact when there is no tenant', function () {
+    $invoice = Invoice::create([
+        'contact_id' => $this->zoe->id,
+        'invoice_number' => 'INV-CT-1',
+        'amount' => 10,
+        'issued_at' => today(),
+        'due_at' => today(),
+    ]);
+
+    expect($invoice->fresh()->organization_id)->toBe($this->acme->id);
+});
+
+test('BUG-109: the organization is the one of the given contact, not of another contact', function () {
+    $stranger = Contact::factory()->create(['organization_id' => $this->other->id, 'name' => 'Ida Stranger']);
+
+    $invoice = Invoice::create([
+        'contact_id' => $stranger->id,
+        'invoice_number' => 'INV-CT-6',
+        'amount' => 10,
+        'issued_at' => today(),
+        'due_at' => today(),
+    ]);
+
+    expect($invoice->fresh()->organization_id)->toBe($this->other->id);
+});
+
+test('BUG-109: a soft-deleted contact still gives its organization', function () {
+    $this->zoe->delete();
+
+    $invoice = Invoice::create([
+        'contact_id' => $this->zoe->id,
+        'invoice_number' => 'INV-CT-2',
+        'amount' => 10,
+        'issued_at' => today(),
+        'due_at' => today(),
+    ]);
+
+    expect($invoice->fresh()->organization_id)->toBe($this->acme->id);
+});
+
+test('BUG-109: a contact and a company of the same organization save together without a tenant', function () {
+    $invoice = Invoice::create([
+        'contact_id' => $this->zoe->id,
+        'company_id' => $this->globex->id,
+        'invoice_number' => 'INV-CT-3',
+        'amount' => 10,
+        'issued_at' => today(),
+        'due_at' => today(),
+    ]);
+
+    expect($invoice->fresh()->organization_id)->toBe($this->acme->id)
+        ->and($invoice->fresh()->company_id)->toBe($this->globex->id);
+});
+
+test('BUG-109: a contact of one organization paired with a company of another is refused and nothing is saved', function () {
+    expect(fn () => Invoice::create([
+        'contact_id' => $this->zoe->id,
+        'company_id' => $this->initech->id,
+        'invoice_number' => 'INV-CT-4',
+        'amount' => 10,
+        'issued_at' => today(),
+        'due_at' => today(),
+    ]))->toThrow(ModelNotFoundException::class);
+
+    expect(Invoice::withoutGlobalScopes()->where('invoice_number', 'INV-CT-4')->exists())->toBeFalse();
+});
+
+test('BUG-109: an unknown contact id without a company still fails on the database and saves nothing', function () {
+    expect(fn () => DB::transaction(fn () => Invoice::create([
+        'contact_id' => 999999999,
+        'invoice_number' => 'INV-CT-5',
+        'amount' => 10,
+        'issued_at' => today(),
+        'due_at' => today(),
+    ])))->toThrow(QueryException::class);
+
+    expect(Invoice::withoutGlobalScopes()->where('invoice_number', 'INV-CT-5')->exists())->toBeFalse();
+});
+
 test('the invoice is kept when the company row is removed by the database outside a purge', function () {
     $invoice = Invoice::factory()->billedToCompany($this->globex)->create();
 
