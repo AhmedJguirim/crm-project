@@ -1,8 +1,10 @@
 <?php
 
 use App\Enums\ExportFormat;
+use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
 use App\Filament\Actions\ExportReportTableAction;
+use App\Filament\Widgets\Reports\ReceivablesByClientWidget;
 use App\Filament\Widgets\Reports\RevenueByClientWidget;
 use App\Filament\Widgets\Reports\TeamActivityWidget;
 use App\Models\User;
@@ -38,6 +40,9 @@ beforeEach(function () {
         ->callAction(TestAction::make('exportTable')->table(), data: $data + ['format' => ExportFormat::Xlsx->value]);
 
     $this->exportRevenue = fn (array $data = [], mixed $pageFilters = null): Testable => Livewire::test(RevenueByClientWidget::class, ['pageFilters' => $pageFilters])
+        ->callAction(TestAction::make('exportTable')->table(), data: $data + ['format' => ExportFormat::Xlsx->value]);
+
+    $this->exportReceivables = fn (array $data = [], mixed $pageFilters = null): Testable => Livewire::test(ReceivablesByClientWidget::class, ['pageFilters' => $pageFilters])
         ->callAction(TestAction::make('exportTable')->table(), data: $data + ['format' => ExportFormat::Xlsx->value]);
 });
 
@@ -138,6 +143,110 @@ test('nothing is downloaded when the revenue table is empty', function () {
     expect(data_get($component->effects, 'download'))->toBeNull();
 });
 
+test('receivables by client is exported as xlsx, named by today\'s date', function () {
+    $this->travelTo(RevenueByClientFixture::now());
+    RevenueByClientFixture::build()->lateInvoices();
+
+    $component = ($this->exportReceivables)();
+
+    $component->assertFileDownloaded('receivables-by-client-2026-10-21.xlsx', contentType: REPORT_EXPORT_XLSX);
+
+    expect(($this->exportRows)($component, 'xlsx'))->toEqual([
+        ['Client', 'Type', 'Invoices', 'Not due yet (USD)', '1–30 days late (USD)', '31–60 days late (USD)', '61–90 days late (USD)', 'Over 90 days late (USD)', 'Total (USD)'],
+        ['Northwind', 'Company', 1, 3000, 0, 0, 0, 0, 3000],
+        ['Ivan Ivanov', 'Contact', 2, 2500, 400, 0, 0, 0, 2900],
+        ['Zoe Zimmer', 'Contact', 2, 1000, 0, 0, 0, 600, 1600],
+        ['Initech', 'Company', 1, 1500, 0, 0, 0, 0, 1500],
+        ['Total', '', 6, 8000, 400, 0, 0, 600, 9000],
+    ]);
+
+    expect(json_encode(($this->exportRows)($component, 'xlsx')))->not->toContain('Gus Globex');
+});
+
+test('every aging bucket is exported under its own column', function () {
+    $this->travelTo(RevenueByClientFixture::now());
+    $money = RevenueByClientFixture::build();
+    $money->lateInvoices();
+    $money->invoice('J', $money->contacts['Zoe Zimmer'], null, $money->alice, InvoiceStatus::Overdue, '50', '0', dueAt: '2026-09-01');
+    $money->invoice('K', $money->contacts['Zoe Zimmer'], null, $money->alice, InvoiceStatus::Overdue, '70', '0', dueAt: '2026-08-01');
+
+    $rows = ($this->exportRows)(($this->exportReceivables)(), 'xlsx');
+
+    expect($rows[0])->toBe(['Client', 'Type', 'Invoices', 'Not due yet (USD)', '1–30 days late (USD)', '31–60 days late (USD)', '61–90 days late (USD)', 'Over 90 days late (USD)', 'Total (USD)'])
+        ->and($rows[3])->toEqual(['Zoe Zimmer', 'Contact', 4, 1000, 0, 50, 70, 600, 1720])
+        ->and(array_last($rows))->toEqual(['Total', '', 8, 8000, 400, 50, 70, 600, 9120]);
+});
+
+test('the period filter changes neither the receivables rows nor the file name', function () {
+    $this->travelTo(RevenueByClientFixture::now());
+    RevenueByClientFixture::build()->lateInvoices();
+
+    $component = ($this->exportReceivables)([], ['period' => 'last_month']);
+
+    $component->assertFileDownloaded('receivables-by-client-2026-10-21.xlsx', contentType: REPORT_EXPORT_XLSX);
+
+    expect(array_last(($this->exportRows)($component, 'xlsx')))->toEqual(['Total', '', 6, 8000, 400, 0, 0, 600, 9000]);
+});
+
+test('the owner filter applies to the receivables export', function () {
+    $this->travelTo(RevenueByClientFixture::now());
+    $money = RevenueByClientFixture::build();
+    $money->lateInvoices();
+
+    $component = ($this->exportReceivables)(['format' => ExportFormat::Csv->value], ['owner' => (string) $money->bob->id]);
+
+    $component->assertFileDownloaded('receivables-by-client-2026-10-21.csv');
+
+    expect(array_column(($this->exportRows)($component, 'csv'), 0))->toEqual(['Client', 'Initech', 'Ivan Ivanov', 'Total']);
+});
+
+test('the export modal says whether the period applies', function () {
+    $this->travelTo(RevenueByClientFixture::now());
+    RevenueByClientFixture::build()->lateInvoices();
+
+    Livewire::test(ReceivablesByClientWidget::class, ['pageFilters' => null])
+        ->mountAction(TestAction::make('exportTable')->table())
+        ->assertMountedActionModalSee('Exports the rows the table shows now, as of today, with the owner filter applied.')
+        ->assertMountedActionModalDontSee('with the period and owner filters applied.');
+
+    Livewire::test(RevenueByClientWidget::class, ['pageFilters' => null])
+        ->mountAction(TestAction::make('exportTable')->table())
+        ->assertMountedActionModalSee('Exports the rows the table shows now, with the period and owner filters applied.');
+});
+
+test('nothing is downloaded when nothing is unpaid', function () {
+    $this->travelTo(RevenueByClientFixture::now());
+    RevenueByClientFixture::build(withInvoices: false);
+
+    $component = ($this->exportReceivables)();
+
+    $component->assertNotified('Nothing to export.');
+
+    expect(data_get($component->effects, 'download'))->toBeNull();
+});
+
+test('a receivables client name typed as a formula stays text', function () {
+    $this->travelTo(RevenueByClientFixture::now());
+    $money = RevenueByClientFixture::build();
+    $money->lateInvoices();
+
+    $formula = '=HYPERLINK("https://evil.test","x")';
+    $money->companies['Northwind']->update(['name' => $formula]);
+
+    $csv = ($this->exportRows)(($this->exportReceivables)(['format' => ExportFormat::Csv->value]), 'csv');
+    $xlsxComponent = ($this->exportReceivables)();
+
+    $path = $this->exportDirectory.'/receivables-formula.xlsx';
+    file_put_contents($path, base64_decode((string) data_get($xlsxComponent->effects, 'download.content')));
+    $zip = new ZipArchive;
+    $zip->open($path);
+    $sheet = $zip->getFromName('xl/worksheets/sheet1.xml');
+    $zip->close();
+
+    expect($csv[1][0])->toBe("'".$formula)
+        ->and($sheet)->not->toContain('<f>');
+});
+
 test('only admins and the owner can export a table', function (string $widget, OrganizationRole $role, bool $visible) {
     $this->travelTo(TeamActivityFixture::now());
     $org = $widget === TeamActivityWidget::class ? TeamActivityFixture::build()->org : RevenueByClientFixture::build()->org;
@@ -169,6 +278,9 @@ test('only admins and the owner can export a table', function (string $widget, O
     'admin revenue' => [RevenueByClientWidget::class, OrganizationRole::Admin, true],
     'member revenue' => [RevenueByClientWidget::class, OrganizationRole::Member, false],
     'viewer revenue' => [RevenueByClientWidget::class, OrganizationRole::Viewer, false],
+    'admin receivables' => [ReceivablesByClientWidget::class, OrganizationRole::Admin, true],
+    'member receivables' => [ReceivablesByClientWidget::class, OrganizationRole::Member, false],
+    'viewer receivables' => [ReceivablesByClientWidget::class, OrganizationRole::Viewer, false],
 ]);
 
 test('a formula typed as a name stays text', function () {

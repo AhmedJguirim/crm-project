@@ -100,7 +100,7 @@ final class RevenueByClientFixture
         ]);
     }
 
-    public function invoice(string $key, Contact $contact, ?Deal $deal, ?User $creator, InvoiceStatus $status, string $amount, string $amountPaid, ?Organization $organization = null): Invoice
+    public function invoice(string $key, Contact $contact, ?Deal $deal, ?User $creator, InvoiceStatus $status, string $amount, string $amountPaid, ?Organization $organization = null, string $dueAt = '2026-11-15'): Invoice
     {
         return $this->invoices[$key] = Invoice::factory()->create([
             'organization_id' => ($organization ?? $this->org)->id,
@@ -110,7 +110,7 @@ final class RevenueByClientFixture
             'status' => $status,
             'amount' => $amount,
             'amount_paid' => $amountPaid,
-            'due_at' => '2026-11-15',
+            'due_at' => $dueAt,
         ]);
     }
 
@@ -119,6 +119,17 @@ final class RevenueByClientFixture
         $factory = InvoicePayment::factory();
 
         return ($refund ? $factory->refund() : $factory)->create(['invoice_id' => $invoice->id, 'amount' => $amount, 'paid_on' => $paidOn]);
+    }
+
+    /**
+     * The late and foreign unpaid invoices of the receivables tests: H (Zoe, over 90 days late), I (Ivan, 1 to 30 days late)
+     * and Y (Gus Globex, another organization).
+     */
+    public function lateInvoices(): void
+    {
+        $this->invoice('H', $this->contacts['Zoe Zimmer'], null, $this->alice, InvoiceStatus::Overdue, '600', '0', dueAt: '2026-07-01');
+        $this->invoice('I', $this->contacts['Ivan Ivanov'], null, $this->bob, InvoiceStatus::Sent, '400', '0', dueAt: '2026-10-01');
+        $this->invoice('Y', $this->contacts['Gus Globex'], null, $this->carol, InvoiceStatus::Sent, '7777', '0', $this->globex, '2026-11-15');
     }
 
     private function invoices(): void

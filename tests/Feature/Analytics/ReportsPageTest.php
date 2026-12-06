@@ -6,6 +6,7 @@ use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\Reports;
 use App\Filament\Widgets\Reports\LeadSourcesWidget;
 use App\Filament\Widgets\Reports\LostReasonsWidget;
+use App\Filament\Widgets\Reports\ReceivablesByClientWidget;
 use App\Filament\Widgets\Reports\RevenueByClientWidget;
 use App\Filament\Widgets\Reports\SalesResultsWidget;
 use App\Filament\Widgets\Reports\SalesVelocityWidget;
@@ -37,6 +38,7 @@ test('every role opens the Reports page', function (OrganizationRole $role) {
         ->assertSeeLivewire(SalesVelocityWidget::class)
         ->assertSeeLivewire(TimeInStageWidget::class)
         ->assertSeeLivewire(RevenueByClientWidget::class)
+        ->assertSeeLivewire(ReceivablesByClientWidget::class)
         ->assertSeeLivewire(LeadSourcesWidget::class)
         ->assertSeeLivewire(TeamActivityWidget::class);
 })->with([OrganizationRole::Owner, OrganizationRole::Admin, OrganizationRole::Member, OrganizationRole::Viewer]);
@@ -69,7 +71,7 @@ test('the page has the shared filter form', function () {
         ->assertFormFieldVisible('from', 'filtersForm')
         ->assertFormFieldVisible('to', 'filtersForm');
 
-    expect(Livewire::test(Reports::class)->instance()->getWidgets())->toBe([SalesResultsWidget::class, LostReasonsWidget::class, StageConversionWidget::class, SalesVelocityWidget::class, TimeInStageWidget::class, RevenueByClientWidget::class, LeadSourcesWidget::class, TeamActivityWidget::class]);
+    expect(Livewire::test(Reports::class)->instance()->getWidgets())->toBe([SalesResultsWidget::class, LostReasonsWidget::class, StageConversionWidget::class, SalesVelocityWidget::class, TimeInStageWidget::class, RevenueByClientWidget::class, ReceivablesByClientWidget::class, LeadSourcesWidget::class, TeamActivityWidget::class]);
 });
 
 test('the Reports filters are remembered separately from the dashboard', function () {
@@ -113,6 +115,7 @@ test('the page shows six tabs, Sales results first', function () {
         ->assertSeeLivewire(SalesVelocityWidget::class)
         ->assertSeeLivewire(TimeInStageWidget::class)
         ->assertSeeLivewire(RevenueByClientWidget::class)
+        ->assertSeeLivewire(ReceivablesByClientWidget::class)
         ->assertSeeLivewire(LeadSourcesWidget::class)
         ->assertSeeLivewire(TeamActivityWidget::class);
 });

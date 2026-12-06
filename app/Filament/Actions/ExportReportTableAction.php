@@ -20,7 +20,8 @@ use Throwable;
  * The "Export" button of a Reports page table: admins and the owner download the rows the table shows now (same
  * period and owner filters) as an .xlsx or a CSV. The file is built in the request and returned as the download of the
  * authenticated user who clicked, because these tables are small and the report services read the panel tenant, so
- * they cannot run in a queued job; no URL is created and no file is stored.
+ * they cannot run in a queued job; no URL is created and no file is stored. A table that is a position today (no
+ * period) passes its data date as `$asOfDate`: the file is then named by that date and the modal says the period does not apply.
  */
 class ExportReportTableAction
 {
@@ -30,8 +31,9 @@ class ExportReportTableAction
      * @param  string  $fileLabel  The start of the file name, e.g. `team-activity`.
      * @param  string  $tableName  The table in the modal heading, e.g. `team activity`.
      * @param  Closure(): array{headers: list<string>, rows: list<list<string|int|float>>}  $sheet
+     * @param  string|null  $asOfDate  the `Y-m-d` day of a table that ignores the period, used as the file date
      */
-    public static function make(string $fileLabel, string $tableName, DashboardFilters $filters, Closure $sheet): Action
+    public static function make(string $fileLabel, string $tableName, DashboardFilters $filters, Closure $sheet, ?string $asOfDate = null): Action
     {
         return Action::make('exportTable')
             ->authorize(fn (): bool => Gate::allows('exportReports', CurrentOrganization::find()))
@@ -39,9 +41,11 @@ class ExportReportTableAction
             ->icon(Heroicon::OutlinedArrowDownTray)
             ->color('gray')
             ->modalHeading("Export {$tableName}")
-            ->modalDescription('Exports the rows the table shows now, with the period and owner filters applied.')
+            ->modalDescription($asOfDate === null
+                ? 'Exports the rows the table shows now, with the period and owner filters applied.'
+                : 'Exports the rows the table shows now, as of today, with the owner filter applied.')
             ->schema([self::exportFormatField()])
-            ->action(function (array $data) use ($fileLabel, $filters, $sheet): ?BinaryFileResponse {
+            ->action(function (array $data) use ($fileLabel, $filters, $sheet, $asOfDate): ?BinaryFileResponse {
                 $format = self::exportFormatOf($data);
                 $content = $sheet();
 
@@ -51,7 +55,7 @@ class ExportReportTableAction
                     return null;
                 }
 
-                [$from, $to] = $filters->period->dates();
+                $dateLabel = $asOfDate ?? implode('-to-', $filters->period->dates());
                 $path = TemporaryFile::reserve("{$fileLabel}-export-", $format->value);
 
                 try {
@@ -68,7 +72,7 @@ class ExportReportTableAction
                 }
 
                 return response()
-                    ->download($path, "{$fileLabel}-{$from}-to-{$to}.{$format->value}", ['Content-Type' => $format->contentType()])
+                    ->download($path, "{$fileLabel}-{$dateLabel}.{$format->value}", ['Content-Type' => $format->contentType()])
                     ->deleteFileAfterSend();
             });
     }
