@@ -1,11 +1,17 @@
 <?php
 
+use App\Data\Segments\SegmentConditionData;
+use App\Data\Segments\SegmentRuleData;
 use App\Enums\ActivityType;
+use App\Enums\ContactAttribute;
+use App\Enums\ContactStatus;
 use App\Enums\ExportFormat;
 use App\Enums\ImportMode;
 use App\Enums\InvoicePaymentKind;
 use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
+use App\Enums\SegmentConditionType;
+use App\Enums\SegmentOperator;
 use App\Filament\Pages\Tenancy\EditOrganization;
 use App\Jobs\ExportContactsJob;
 use App\Jobs\ProcessCompanyImportJob;
@@ -13,12 +19,17 @@ use App\Jobs\ProcessContactImportJob;
 use App\Models\Activity;
 use App\Models\Company;
 use App\Models\CompanyCustomField;
+use App\Models\CompanyType;
 use App\Models\Contact;
 use App\Models\CustomField;
 use App\Models\Deal;
+use App\Models\EmailTemplate;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
+use App\Models\LostReason;
 use App\Models\Organization;
+use App\Models\PipelineStage;
+use App\Models\Segment;
 use App\Models\Tag;
 use App\Models\Task;
 use App\Models\User;
@@ -26,13 +37,19 @@ use App\Services\ContactExportWriter;
 use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
 use Illuminate\Notifications\DatabaseNotification;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Spatie\SimpleExcel\SimpleExcelReader;
 
 /**
  * FEAT-221: one ZIP with a file per kind of record and a README, for the owner.
+ * FEAT-222: and a `definitions/` folder of reference files.
  */
+const EVERYTHING_RECORD_KINDS = ['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'payments'];
+
+const EVERYTHING_DEFINITION_KINDS = ['tags', 'company-types', 'contact-custom-fields', 'company-custom-fields', 'pipeline-stages', 'lost-reasons', 'segments', 'email-templates'];
+
 function everythingSnapshot(Contact $contact): array
 {
     return [
@@ -71,7 +88,26 @@ beforeEach(function () {
         'name' => 'Analytical Engines',
         'custom_field_values' => [$region->key => 'North'],
     ]);
-    $this->ada->tags()->attach(Tag::factory()->for($this->acme)->create(['name' => 'VIP']));
+    $this->vip = Tag::factory()->for($this->acme)->create(['name' => 'VIP', 'color' => '#ff0000']);
+    $this->ada->tags()->attach($this->vip);
+    Tag::factory()->for($this->acme)->create(['name' => 'Old tag'])->delete();
+    CompanyType::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Partner']);
+    CompanyType::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Former'])->delete();
+    CustomField::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Plan', 'type' => 'select', 'required' => true, 'unique' => false, 'order' => 2, 'options' => [['label' => 'Basic', 'value' => 'basic'], ['label' => 'Pro', 'value' => 'pro']]]);
+    CustomField::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Legacy', 'type' => 'text', 'unique' => false, 'order' => 3])->delete();
+    LostReason::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Too expensive']);
+    LostReason::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Gone quiet'])->delete();
+    $statusIsLead = fn (): SegmentConditionData => SegmentConditionData::make(SegmentConditionType::Attribute, ContactAttribute::Status->value, SegmentOperator::Is, ['value' => ContactStatus::Lead->value]);
+    $hasNoTags = fn (): SegmentConditionData => SegmentConditionData::make(SegmentConditionType::Tags, null, SegmentOperator::HasNoTags);
+    Segment::factory()->for($this->acme)->published()->withRules([new SegmentRuleData('rule-1', 'Rule 1', [$statusIsLead()])])->create(['name' => 'Leads']);
+    Segment::factory()->for($this->acme)->published()->withRules([
+        new SegmentRuleData('rule-1', 'Rule 1', [SegmentConditionData::make(SegmentConditionType::Tags, null, SegmentOperator::HasAnyOf, ['values' => [$this->vip->id]])]),
+    ])->create([
+        'name' => 'VIPs',
+        'draft_rules' => [(new SegmentRuleData('rule-1', 'Rule 1', [$hasNoTags()]))->toArray()],
+    ]);
+    Segment::factory()->for($this->acme)->withRules([new SegmentRuleData('rule-1', 'Rule 1')])->create(['name' => 'Draft one']);
+    EmailTemplate::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Welcome', 'subject' => 'Hello {{contact.first_name}}', 'body' => '<p>Hi {{contact.first_name}}</p>']);
     $this->ada->companies()->attach($this->engines);
 
     Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Old Lead'])->delete();
@@ -88,6 +124,13 @@ beforeEach(function () {
     InvoicePayment::factory()->create(['organization_id' => $this->acme->id, 'invoice_id' => $sent->id, 'kind' => InvoicePaymentKind::Payment, 'amount' => '200.00', 'paid_on' => '2026-12-01']);
 
     $this->globex = Organization::factory()->create(['name' => 'Globex']);
+    Tag::factory()->for($this->globex)->create(['name' => 'Globex VIP']);
+    CompanyType::factory()->create(['organization_id' => $this->globex->id, 'name' => 'Globex type']);
+    CustomField::factory()->create(['organization_id' => $this->globex->id, 'name' => 'Globex field', 'type' => 'text', 'unique' => false]);
+    CompanyCustomField::factory()->create(['organization_id' => $this->globex->id, 'name' => 'Globex company field', 'type' => 'text', 'unique' => false]);
+    LostReason::factory()->create(['organization_id' => $this->globex->id, 'name' => 'Globex reason']);
+    Segment::factory()->for($this->globex)->published()->create(['name' => 'Globex segment']);
+    EmailTemplate::factory()->create(['organization_id' => $this->globex->id, 'name' => 'Globex template']);
     $globexAda = Contact::factory()->create(['organization_id' => $this->globex->id, 'name' => 'Globex Ada', 'email' => 'ada@example.test']);
     $globexCompany = Company::factory()->create(['organization_id' => $this->globex->id, 'name' => 'Globex Corp']);
     Deal::factory()->create(['organization_id' => $this->globex->id, 'contact_id' => $globexAda->id, 'title' => 'Globex deal']);
@@ -124,7 +167,7 @@ beforeEach(function () {
     $this->names = fn (array $rows, string $column): array => array_column($rows, $column);
 });
 
-it('gives the owner one ZIP with eight entries', function (string $format) {
+it('gives the owner one ZIP with sixteen entries', function (string $format) {
     ($this->export)($format)->assertHasNoActionErrors();
 
     $zip = new ZipArchive;
@@ -137,9 +180,18 @@ it('gives the owner one ZIP with eight entries', function (string $format) {
     $url = $notification->data['actions'][0]['url'];
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
 
+    $expected = ['README.txt'];
+    foreach (EVERYTHING_RECORD_KINDS as $kind) {
+        $expected[] = "{$kind}.{$format}";
+    }
+    foreach (EVERYTHING_DEFINITION_KINDS as $kind) {
+        $expected[] = "definitions/{$kind}.{$format}";
+    }
+
     expect($files)->toHaveCount(1)
         ->and($files[0])->toMatch('/^exports\/everything-o'.$this->acme->id.'-u'.$this->olga->id.'-[A-Za-z0-9]{40}\.zip$/')
-        ->and($entries)->toBe(['README.txt', "contacts.{$format}", "companies.{$format}", "deals.{$format}", "tasks.{$format}", "activities.{$format}", "invoices.{$format}", "payments.{$format}"])
+        ->and($entries)->toBe($expected)
+        ->and($entries)->toHaveCount(16)
         ->and($notification->data['title'])->toBe('Export ready')
         ->and($notification->data['body'])->toBe('8 records')
         ->and((int) $query['expires'])->toBe(now()->addHours(24)->getTimestamp())
@@ -147,6 +199,98 @@ it('gives the owner one ZIP with eight entries', function (string $format) {
         ->and(($this->names)(($this->zipRows)("contacts.{$format}"), 'name'))->toBe(['Ada Lovelace'])
         ->and(($this->names)(($this->zipRows)("payments.{$format}"), 'id'))->toHaveCount(1);
 })->with(['xlsx', 'csv']);
+
+it('holds the live definitions of the organization in the definition files', function () {
+    ($this->export)('csv');
+
+    $tags = ($this->zipRows)('definitions/tags.csv');
+    expect(array_keys($tags[0]))->toBe(['id', 'name', 'color'])
+        ->and($tags)->toHaveCount(1)
+        ->and($tags[0]['id'])->toBe((string) $this->vip->id)
+        ->and($tags[0]['name'])->toBe('VIP')
+        ->and($tags[0]['color'])->toBe('#ff0000')
+        ->and(($this->names)(($this->zipRows)('definitions/company-types.csv'), 'name'))->toBe(['Partner']);
+
+    $fields = ($this->zipRows)('definitions/contact-custom-fields.csv');
+    expect(array_keys($fields[0]))->toBe(['id', 'key', 'name', 'type', 'options', 'required', 'unique', 'order'])
+        ->and($fields)->toHaveCount(2)
+        ->and(Arr::only($fields[0], ['name', 'type', 'options', 'required', 'unique', 'order']))->toBe(['name' => 'Nickname', 'type' => 'Text', 'options' => '', 'required' => 'No', 'unique' => 'No', 'order' => '1'])
+        ->and(Arr::only($fields[1], ['name', 'type', 'options', 'required', 'unique', 'order']))->toBe(['name' => 'Plan', 'type' => 'Select (Dropdown)', 'options' => 'Basic; Pro', 'required' => 'Yes', 'unique' => 'No', 'order' => '2'])
+        ->and($fields[1]['key'])->toBe(CustomField::forOrganization($this->acme->id)->where('name', 'Plan')->value('key'))
+        ->and(($this->names)(($this->zipRows)('definitions/company-custom-fields.csv'), 'name'))->toBe(['Region'])
+        ->and(($this->names)(($this->zipRows)('definitions/lost-reasons.csv'), 'name'))->toBe(['Too expensive']);
+
+    $stages = ($this->zipRows)('definitions/pipeline-stages.csv');
+    $positions = PipelineStage::forOrganization($this->acme->id)->orderBy('position')->pluck('position')->map(fn (int $position): string => (string) $position)->all();
+    expect(array_keys($stages[0]))->toBe(['id', 'pipeline', 'position', 'name', 'type', 'win probability', 'color'])
+        ->and(array_map(fn (array $row): array => Arr::only($row, ['pipeline', 'name', 'type', 'win probability', 'color']), $stages))->toBe([
+            ['pipeline' => 'Sales pipeline', 'name' => 'Lead', 'type' => 'Open', 'win probability' => '10', 'color' => 'Gray'],
+            ['pipeline' => 'Sales pipeline', 'name' => 'Discovery', 'type' => 'Open', 'win probability' => '25', 'color' => 'Sky'],
+            ['pipeline' => 'Sales pipeline', 'name' => 'Proposal Sent', 'type' => 'Open', 'win probability' => '50', 'color' => 'Yellow'],
+            ['pipeline' => 'Sales pipeline', 'name' => 'Negotiating', 'type' => 'Open', 'win probability' => '75', 'color' => 'Orange'],
+            ['pipeline' => 'Sales pipeline', 'name' => 'Won', 'type' => 'Won', 'win probability' => '100', 'color' => 'Green'],
+            ['pipeline' => 'Sales pipeline', 'name' => 'Lost', 'type' => 'Lost', 'win probability' => '0', 'color' => 'Gray'],
+        ])
+        ->and(array_column($stages, 'position'))->toBe($positions);
+
+    $templates = ($this->zipRows)('definitions/email-templates.csv');
+    $template = EmailTemplate::forOrganization($this->acme->id)->sole();
+    expect(array_keys($templates[0]))->toBe(['id', 'name', 'subject', 'body'])
+        ->and($templates)->toHaveCount(1)
+        ->and($templates[0]['name'])->toBe('Welcome')
+        ->and($templates[0]['subject'])->toBe('Hello {{contact.first_name}}')
+        ->and($templates[0]['body'])->toBe($template->body)
+        ->and($template->body)->toContain('{{contact.first_name}}');
+
+    $dump = '';
+    foreach (EVERYTHING_DEFINITION_KINDS as $kind) {
+        $dump .= ($this->zipEntry)("definitions/{$kind}.csv");
+    }
+    expect($dump)->not->toContain('Globex')->not->toContain('Old tag')->not->toContain('Former')->not->toContain('Legacy')->not->toContain('Gone quiet');
+});
+
+it('writes the segment rules as sentences', function () {
+    ($this->export)('csv');
+
+    $rows = ($this->zipRows)('definitions/segments.csv');
+
+    expect(array_keys($rows[0]))->toBe(['id', 'name', 'status', 'published rules', 'rules being edited'])
+        ->and(array_map(fn (array $row): array => Arr::except($row, ['id']), $rows))->toBe([
+            ['name' => 'Leads', 'status' => 'Published', 'published rules' => 'Rule 1: If the contact Status is Lead', 'rules being edited' => ''],
+            ['name' => 'VIPs', 'status' => 'Unsaved changes', 'published rules' => 'Rule 1: If the contact has any of VIP', 'rules being edited' => 'Rule 1: If the contact has no tags'],
+            ['name' => 'Draft one', 'status' => 'Not published', 'published rules' => '', 'rules being edited' => 'Rule 1: (no conditions)'],
+        ]);
+});
+
+it('joins several rules with OR and several conditions with and', function () {
+    Segment::query()->delete();
+    Segment::factory()->for($this->acme)->published()->withRules([
+        new SegmentRuleData('rule-1', 'Rule 1', [SegmentConditionData::make(SegmentConditionType::Attribute, ContactAttribute::Status->value, SegmentOperator::Is, ['value' => ContactStatus::Lead->value])]),
+        new SegmentRuleData('rule-2', 'Rule 2', [SegmentConditionData::make(SegmentConditionType::Tags, null, SegmentOperator::HasNoTags)]),
+    ])->create(['name' => 'Two rules']);
+    Segment::factory()->for($this->acme)->published()->withRules([
+        new SegmentRuleData('rule-1', 'Rule 1', [
+            SegmentConditionData::make(SegmentConditionType::Attribute, ContactAttribute::Status->value, SegmentOperator::Is, ['value' => ContactStatus::Lead->value]),
+            SegmentConditionData::make(SegmentConditionType::Tags, null, SegmentOperator::HasNoTags),
+        ]),
+    ])->create(['name' => 'Two conditions']);
+
+    ($this->export)('csv');
+
+    expect(array_column(($this->zipRows)('definitions/segments.csv'), 'published rules'))->toBe([
+        'Rule 1: If the contact Status is Lead OR Rule 2: If the contact has no tags',
+        'Rule 1: If the contact Status is Lead and If the contact has no tags',
+    ]);
+});
+
+it('keeps the integer of a number in the xlsx definitions', function () {
+    ($this->export)('xlsx');
+
+    $lead = collect(($this->zipRows)('definitions/pipeline-stages.xlsx'))->firstWhere('name', 'Lead');
+
+    expect($lead['win probability'])->toBe(10)
+        ->and($lead['position'])->toBeInt();
+});
 
 it('keeps the rows of the list exports: the same columns, only the live rows of the organization', function () {
     ($this->export)('csv');
@@ -193,24 +337,42 @@ it('writes the README with the frozen time, the ids and no name', function () {
         ->and($lines[7])->toStartWith('invoices.csv: the invoices, drafts included, with their amount in ')
         ->and($lines[8])->toBe('payments.csv: the payments and refunds of those invoices.')
         ->and($lines[9])->toBe('')
-        ->and($lines[10])->toBe('Archived (deleted) contacts, companies and tasks are not included.')
-        ->and($lines[11])->toBe('Timestamps are in the organization\'s timezone, named in each header. Calendar dates are not shifted.')
+        ->and($lines[10])->toBe('The definitions folder shows how the organization is set up. Its files are for reference: they cannot be imported.')
+        ->and($lines[11])->toBe('definitions/tags.csv: the tags.')
+        ->and($lines[12])->toBe('definitions/company-types.csv: the company types.')
+        ->and($lines[13])->toBe('definitions/contact-custom-fields.csv: the custom fields of contacts, with their type, options and whether they are required or unique.')
+        ->and($lines[14])->toBe('definitions/company-custom-fields.csv: the custom fields of companies, the same way.')
+        ->and($lines[15])->toBe('definitions/pipeline-stages.csv: the stages of the pipeline, in board order, with their win probability.')
+        ->and($lines[16])->toBe('definitions/lost-reasons.csv: the reasons a deal can be lost.')
+        ->and($lines[17])->toBe('definitions/segments.csv: the segments and their rules, written as sentences.')
+        ->and($lines[18])->toBe('definitions/email-templates.csv: the email templates, with their message as HTML.')
+        ->and($lines[19])->toBe('')
+        ->and($lines[20])->toBe('Archived (deleted) contacts, companies, tasks, tags, company types, custom fields and lost reasons are not included.')
+        ->and($lines[21])->toBe('Timestamps are in the organization\'s timezone, named in each header. Calendar dates are not shifted.')
+        ->and($lines)->toHaveCount(23)
+        ->and($lines[22])->toBe('')
         ->and(($this->zipEntry)('README.txt'))->not->toContain('Acme')->not->toContain('Ada')->not->toContain('Olga');
 });
 
-it('writes eight entries with their header row only for an organization with nothing', function () {
+it('writes sixteen entries with their header row only for an organization with nothing', function () {
     $empty = Organization::factory()->create(['name' => 'Empty']);
     $empty->members()->attach($this->olga->id, ['role' => OrganizationRole::Owner->value]);
     Filament::setTenant($empty);
 
     ($this->export)('csv')->assertHasNoActionErrors();
 
-    foreach (['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'payments'] as $kind) {
+    foreach (EVERYTHING_RECORD_KINDS as $kind) {
         expect(($this->zipRows)("{$kind}.csv"))->toBe([])
             ->and(trim(($this->zipEntry)("{$kind}.csv"), "\xEF\xBB\xBF \n"))->toContain(',');
     }
 
-    expect(DatabaseNotification::where('notifiable_id', $this->olga->id)->sole()->data['body'])->toBe('0 records');
+    foreach (array_diff(EVERYTHING_DEFINITION_KINDS, ['pipeline-stages']) as $kind) {
+        expect(($this->zipRows)("definitions/{$kind}.csv"))->toBe([])
+            ->and(trim(($this->zipEntry)("definitions/{$kind}.csv"), "\xEF\xBB\xBF \n"))->toContain('name');
+    }
+
+    expect(array_column(($this->zipRows)('definitions/pipeline-stages.csv'), 'name'))->toBe(['Lead', 'Discovery', 'Proposal Sent', 'Negotiating', 'Won', 'Lost'])
+        ->and(DatabaseNotification::where('notifiable_id', $this->olga->id)->sole()->data['body'])->toBe('0 records');
 });
 
 it('neutralises a formula in a contact name', function () {

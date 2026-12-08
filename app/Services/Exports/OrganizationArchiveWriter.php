@@ -32,7 +32,9 @@ use ZipArchive;
  * and companies files can be imported again and a cell starting with `=`, `+`, `-` or `@` is neutralised the same way.
  * A file is written even when there is no record (header row only). Archived (soft-deleted) contacts, companies and tasks
  * are left out, like in the list exports; the invoices are every status, drafts included. The README names the
- * organization by its id only, never by its name.
+ * organization by its id only, never by its name. A `definitions/` folder then holds how the organization is set up (tags,
+ * company types, custom fields, pipeline stages, lost reasons, segments, email templates), for reference only: see
+ * {@see OrganizationDefinitionsWriter}. Those files are not counted as records.
  */
 class OrganizationArchiveWriter
 {
@@ -57,7 +59,7 @@ class OrganizationArchiveWriter
     /**
      * Writes the ZIP.
      *
-     * @return int The number of records written over the seven files.
+     * @return int The number of records written over the seven record files (the definition files are not counted).
      */
     public function write(string $zipPath, ExportFormat $format): int
     {
@@ -80,6 +82,14 @@ class OrganizationArchiveWriter
                 $files["{$name}.{$format->value}"] = $path;
 
                 $total += $write($path);
+            }
+
+            foreach ((new OrganizationDefinitionsWriter($this->organizationId))->parts($format) as $name => $write) {
+                $path = TemporaryFile::reserve('everything-', $format->value);
+                $temporaryPaths[] = $path;
+                $files["{$name}.{$format->value}"] = $path;
+
+                $write($path);
             }
 
             $zip = new ZipArchive;
@@ -200,7 +210,17 @@ class OrganizationArchiveWriter
             "invoices.{$ext}: the invoices, drafts included, with their amount in {$this->homeCurrency}.",
             "payments.{$ext}: the payments and refunds of those invoices.",
             '',
-            'Archived (deleted) contacts, companies and tasks are not included.',
+            'The definitions folder shows how the organization is set up. Its files are for reference: they cannot be imported.',
+            "definitions/tags.{$ext}: the tags.",
+            "definitions/company-types.{$ext}: the company types.",
+            "definitions/contact-custom-fields.{$ext}: the custom fields of contacts, with their type, options and whether they are required or unique.",
+            "definitions/company-custom-fields.{$ext}: the custom fields of companies, the same way.",
+            "definitions/pipeline-stages.{$ext}: the stages of the pipeline, in board order, with their win probability.",
+            "definitions/lost-reasons.{$ext}: the reasons a deal can be lost.",
+            "definitions/segments.{$ext}: the segments and their rules, written as sentences.",
+            "definitions/email-templates.{$ext}: the email templates, with their message as HTML.",
+            '',
+            'Archived (deleted) contacts, companies, tasks, tags, company types, custom fields and lost reasons are not included.',
             'Timestamps are in the organization\'s timezone, named in each header. Calendar dates are not shifted.',
         ];
     }
