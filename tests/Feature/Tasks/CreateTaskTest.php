@@ -121,3 +121,12 @@ test('newly created task appears in pending list', function () {
 
     expect(Task::query()->where('title', 'Appears in list')->exists())->toBeTrue();
 });
+
+test('an impossible due date keeps the label as shown in the validation message', function () {
+    $page = Livewire::test(CreateTask::class)
+        ->fillForm(['title' => 'Impossible date', 'due_at' => '2026-04-31 10:00:00'])
+        ->call('create');
+
+    expect($page->errors()->get('data.due_at'))->toBe(['The Due Date & Time field must be a valid date.'])
+        ->and(Task::query()->where('title', 'Impossible date')->exists())->toBeFalse();
+});

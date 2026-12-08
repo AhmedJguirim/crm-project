@@ -91,3 +91,11 @@ test('an unsaved edit to another field is kept by a snooze and by Mark Done', fu
 
     expect($task->due_at->utc()->format('Y-m-d H:i:s'))->toBe('2026-10-16 00:00:00');
 })->with(['snooze1Day', 'markDone']);
+
+test('clearing the custom snooze date keeps the label as shown in the required message', function () {
+    $page = Livewire::test(EditTask::class, ['record' => $this->task->id])
+        ->callAction('snoozeCustom', ['due_at' => null]);
+
+    expect($page->errors()->get('mountedActions.0.data.due_at'))->toBe(['The New Due Date field is required.'])
+        ->and($this->task->fresh()->due_at->utc()->format('Y-m-d H:i:s'))->toBe('2026-10-15 00:00:00');
+});

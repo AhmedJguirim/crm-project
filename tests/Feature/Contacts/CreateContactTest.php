@@ -357,3 +357,12 @@ describe('merged contact emails', function () {
         expect(Contact::where('email', 'zed@example.test')->count())->toBe(1);
     });
 });
+
+test('a forged lead source keeps the label as shown in the validation message', function () {
+    $page = Livewire::test(CreateContact::class)
+        ->fillForm(['name' => 'Jane Forged', 'lead_source' => 'martian'])
+        ->call('create');
+
+    expect($page->errors()->get('data.lead_source'))->toBe(['The selected Lead Source is invalid.'])
+        ->and(Contact::query()->where('name', 'Jane Forged')->exists())->toBeFalse();
+});

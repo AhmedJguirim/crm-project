@@ -370,3 +370,45 @@ test('a viewer does not see the deal page quick task', function () {
 
     Livewire::test(ViewDeal::class, ['record' => $deal->id])->assertActionHidden('quickTask');
 });
+
+test('clearing the custom snooze date in the task list keeps the label as shown', function () {
+    $task = Task::factory()->create([
+        'organization_id' => $this->org->id,
+        'created_by' => $this->user->id,
+        'owner_id' => $this->user->id,
+        'status' => TaskStatus::Pending,
+        'due_at' => '2030-03-02 11:30:00',
+    ]);
+
+    $page = Livewire::test(ListTasks::class)
+        ->callTableAction('snoozeCustom', $task, ['due_at' => null]);
+
+    expect($page->errors()->get('mountedActions.0.data.due_at'))->toBe(['The New Due Date field is required.'])
+        ->and($task->fresh()->due_at->format('Y-m-d H:i:s'))->toBe('2030-03-02 11:30:00');
+});
+
+test('an impossible due date in the global quick task keeps the label as shown', function () {
+    $page = Livewire::test(QuickTaskFloatingButton::class)
+        ->mountAction('quickTask')
+        ->set('mountedActions.0.data.title', 'Quick impossible')
+        ->set('mountedActions.0.data.type', TaskType::FollowUp->value)
+        ->set('mountedActions.0.data.due_at', '2026-04-31 10:00:00')
+        ->callMountedAction();
+
+    expect($page->errors()->get('mountedActions.0.data.due_at'))->toBe(['The Due Date field must be a valid date.'])
+        ->and(Task::query()->where('title', 'Quick impossible')->exists())->toBeFalse();
+});
+
+test('an impossible due date in the contact page quick task keeps the label as shown', function () {
+    $contact = Contact::factory()->create(['organization_id' => $this->org->id]);
+
+    $page = Livewire::test(ViewContact::class, ['record' => $contact->id])
+        ->mountAction('quickTask')
+        ->set('mountedActions.0.data.title', 'Quick impossible')
+        ->set('mountedActions.0.data.type', TaskType::Call->value)
+        ->set('mountedActions.0.data.due_at', '2026-04-31 10:00:00')
+        ->callMountedAction();
+
+    expect($page->errors()->get('mountedActions.0.data.due_at'))->toBe(['The Due Date field must be a valid date.'])
+        ->and(Task::query()->where('title', 'Quick impossible')->exists())->toBeFalse();
+});

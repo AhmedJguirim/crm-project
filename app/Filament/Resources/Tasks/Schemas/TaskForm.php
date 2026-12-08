@@ -39,6 +39,7 @@ class TaskForm
     {
         return DateTimePicker::make('due_at')
             ->label('New Due Date')
+            ->validationAttribute('New Due Date')
             ->required()
             ->native(false)
             ->minDate(fn (): string => LocalTime::now()->startOfDay()->format('Y-m-d H:i:s'))
@@ -56,6 +57,7 @@ class TaskForm
 
                 DateTimePicker::make('due_at')
                     ->label('Due Date & Time')
+                    ->validationAttribute('Due Date & Time')
                     ->default(now()->addDays(3))
                     ->native(false)
                     ->nullable(),

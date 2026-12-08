@@ -479,3 +479,9 @@ test('a forged unique flag on a money contact field is not stored', function () 
 
     expect($forced->fresh()->unique)->toBeFalse();
 });
+
+test('the Unique Value toggle gives the validator its label as shown', function () {
+    $page = Livewire::test(CreateCustomField::class);
+
+    expect($page->instance()->getSchema('form')->getValidationAttributes()['data.unique'])->toBe('Unique Value');
+});

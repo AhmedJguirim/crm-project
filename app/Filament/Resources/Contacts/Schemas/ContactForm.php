@@ -81,6 +81,7 @@ class ContactForm
 
                 Select::make('lead_source')
                     ->label('Lead Source')
+                    ->validationAttribute('Lead Source')
                     ->options(LeadSource::class)
                     ->placeholder('Select source...'),
 

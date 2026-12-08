@@ -131,6 +131,7 @@ class QuickTaskAction
 
             DateTimePicker::make('due_at')
                 ->label('Due Date')
+                ->validationAttribute('Due Date')
                 ->default(now()->addDays(3))
                 ->native(false)
                 ->nullable(),
@@ -176,6 +177,7 @@ class QuickTaskAction
 
             DateTimePicker::make('due_at')
                 ->label('Due Date')
+                ->validationAttribute('Due Date')
                 ->default(now()->addDays(3))
                 ->native(false)
                 ->nullable(),

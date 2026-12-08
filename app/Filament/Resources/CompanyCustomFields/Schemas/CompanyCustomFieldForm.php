@@ -45,6 +45,7 @@ class CompanyCustomFieldForm
 
                 Toggle::make('unique')
                     ->label('Unique Value')
+                    ->validationAttribute('Unique Value')
                     ->helperText('Require unique values for this field across all companies')
                     ->visible(fn (Get $get): bool => ! in_array($get('type'), ['boolean', 'money'], true))
                     ->default(false),
