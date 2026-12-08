@@ -660,7 +660,7 @@ test('a required yes/no must be answered and no is an answer', function (string 
         ->assertHasFormErrors(["custom_field_values.{$field->key}" => 'required']);
 
     expect(DB::table($owner->table)->count())->toBe($before);
-    expect($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The newsletter field is required.']);
+    expect($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The Newsletter field is required.']);
 
     $page->fillForm(customFieldValuesFormState([$field->key => 0]))
         ->call('create')
@@ -708,7 +708,7 @@ test('a forged yes/no answer is refused and nothing is written', function (strin
         ->call('create')
         ->assertHasFormErrors(["custom_field_values.{$field->key}" => 'in']);
 
-    expect($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The selected newsletter is invalid.'])
+    expect($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The selected Newsletter is invalid.'])
         ->and(DB::table($owner->table)->count())->toBe($before);
 })->with('owners')->with([
     'maybe' => ['maybe'],
@@ -764,7 +764,7 @@ test('a required money amount must be given and 0 counts', function (string $own
         ->assertHasFormErrors(["custom_field_values.{$field->key}" => 'required']);
 
     expect(DB::table($owner->table)->count())->toBe($before)
-        ->and($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The budget field is required.']);
+        ->and($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The Budget field is required.']);
 
     $page->fillForm(customFieldValuesFormState([$field->key => '0']))
         ->call('create')
@@ -801,6 +801,51 @@ test('a forged or wrong money amount is refused and nothing is written', functio
     'three decimals' => ['12.345', 'Enter an amount of 0 or more with at most 2 decimals.'],
     'text' => ['abc', 'Enter an amount of 0 or more with at most 2 decimals.'],
     'exponent' => ['1e3', 'Enter an amount of 0 or more with at most 2 decimals.'],
-    'array' => [['12'], 'The budget field must be a single value.'],
+    'array' => [['12'], 'The Budget field must be a single value.'],
     'above the maximum' => ['100000000', "The amount can't be more than 99,999,999.99."],
 ]);
+
+test('validation messages keep the field name as typed', function (string $owner, string $name, string $type, bool $required, mixed $value, string $suffix, string $message) {
+    $owner = customFieldValuesOwner($owner, $this->org);
+    $field = $owner->field([
+        'name' => $name,
+        'type' => $type,
+        'required' => $required,
+        'options' => in_array($type, ['select', 'multiselect'], true) ? [['label' => 'One', 'value' => 'one']] : null,
+    ]);
+    $before = DB::table($owner->table)->count();
+
+    $page = Livewire::test($owner->createPage)->fillForm($owner->formData());
+
+    if (! $required) {
+        $page = addCustomFieldsToForm($page, [$field->key]);
+    }
+
+    $page->fillForm([...$owner->formData(), ...customFieldValuesFormState([$field->key => $value])])
+        ->call('create');
+
+    expect($page->errors()->get("data.custom_field_values.{$field->key}{$suffix}"))->toBe([$message])
+        ->and(DB::table($owner->table)->count())->toBe($before);
+})->with('owners')->with([
+    'required text' => ['Job Title', 'text', true, null, '', 'The Job Title field is required.'],
+    'long text' => ['VAT Number', 'text', false, str_repeat('a', 256), '', 'The VAT Number field must not be greater than 255 characters.'],
+    'bad number' => ['Seat Count', 'number', false, 'abc', '', 'The Seat Count field must be a number.'],
+    'unknown select option' => ['Lead Source', 'select', false, 'unknown-option', '', 'The selected Lead Source is invalid.'],
+    'unknown multiselect option' => ['Topics', 'multiselect', false, ['unknown-option'], '.0', 'The selected Topics is invalid.'],
+]);
+
+test('a field name with HTML is shown as text in the validation message', function () {
+    $owner = customFieldValuesOwner('contact', $this->org);
+    $field = $owner->field(['name' => '<b>VIP</b>', 'type' => 'text', 'required' => true]);
+    $before = DB::table($owner->table)->count();
+
+    $page = Livewire::test($owner->createPage)
+        ->fillForm($owner->formData())
+        ->call('create');
+
+    expect($page->errors()->get("data.custom_field_values.{$field->key}"))->toBe(['The <b>VIP</b> field is required.'])
+        ->and(DB::table($owner->table)->count())->toBe($before);
+
+    $page->assertSeeHtml('&lt;b&gt;VIP&lt;/b&gt; field is required.')
+        ->assertDontSeeHtml('<b>VIP</b> field is required.');
+});

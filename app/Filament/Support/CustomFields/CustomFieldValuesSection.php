@@ -199,6 +199,7 @@ class CustomFieldValuesSection
 
         $component
             ->label($field->name)
+            ->validationAttribute($field->name)
             ->required((bool) $field->required);
 
         if (! $field->required) {

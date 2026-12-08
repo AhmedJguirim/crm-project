@@ -28,10 +28,11 @@ beforeEach(function () {
 });
 
 it('refuses a company without the required value', function () {
-    ($this->createOption)(['name' => 'Nova Ltd'])
+    $page = ($this->createOption)(['name' => 'Nova Ltd'])
         ->assertHasActionErrors(['custom_field_values.'.$this->tier->key => 'required']);
 
-    expect(($this->novaCount)())->toBe(0);
+    expect($page->errors()->get('mountedActions.0.data.custom_field_values.'.$this->tier->key))->toBe(['The Tier field is required.'])
+        ->and(($this->novaCount)())->toBe(0);
 });
 
 it('stores the required value', function () {
