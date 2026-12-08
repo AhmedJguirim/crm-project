@@ -187,6 +187,7 @@ class DealForm
 
                 DatePicker::make('expected_close_date')
                     ->label('Expected Close Date')
+                    ->validationAttribute('Expected Close Date')
                     ->nullable(),
 
                 Textarea::make('notes')

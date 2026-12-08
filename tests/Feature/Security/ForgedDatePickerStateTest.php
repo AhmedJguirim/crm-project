@@ -72,7 +72,7 @@ test('an impossible date posted to a form date field is refused, never saved rol
         ->set('data.expected_close_date', '2026-02-30')
         ->call('create');
 
-    expect($page->errors()->get('data.expected_close_date'))->toContain('The expected Close Date field must be a valid date.')
+    expect($page->errors()->get('data.expected_close_date'))->toContain('The Expected Close Date field must be a valid date.')
         ->and(Deal::query()->where('title', 'Retainer')->exists())->toBeFalse();
 });
 
@@ -86,6 +86,6 @@ test('a forged array in a form date field is still a validation error', function
         ->set('data.expected_close_date', ['x'])
         ->call('create');
 
-    expect($page->errors()->get('data.expected_close_date'))->toContain('The expected Close Date field must be a valid date.')
+    expect($page->errors()->get('data.expected_close_date'))->toContain('The Expected Close Date field must be a valid date.')
         ->and(Deal::query()->where('title', 'Retainer')->exists())->toBeFalse();
 });
