@@ -5,11 +5,12 @@
 #
 # Steps, in this order:
 #   0. preflight (nothing is changed): .env present, PostgreSQL, no DB_URL, pg_dump and flock installed,
-#      backup folder outside the project, one deploy at a time
+#      the ClamAV socket (when the antivirus is on), backup folder outside the project, one deploy at a time
 #   1. maintenance mode with a friendly page, 2. pause Horizon, 3. wait for running jobs (up to 1900 s),
 #   4. git pull, 5. composer install, 6. npm build, 7. database dump (then keep the newest dumps only),
 #   8. migrate, 9. rebuild caches (the cache store is kept: login lockouts and invitation caps survive),
-#   10. production .env check, 11. Redis eviction policy check, 12. restart Horizon, 13. back online.
+#   10. production .env check, 11. Redis eviction policy check, 12. antivirus check (EICAR),
+#   13. restart Horizon, 14. back online.
 # On any error after step 1 the script stops and leaves the app in maintenance mode with Horizon paused,
 # so a half-finished deploy is never served. Fix the problem, then run it again.
 #
@@ -62,6 +63,7 @@ on_error() {
 main() {
     local project_dir env_file db_connection db_url db_host db_port db_database db_username db_password
     local backup_dir backup_keep resolved_dir previous_commit backup_file file others delete_count
+    local av_enabled av_socket av_path
     local -a old_dumps
 
     backup_taken=""
@@ -89,6 +91,24 @@ main() {
     if ! command -v flock >/dev/null 2>&1; then
         refuse "flock was not found. Install util-linux and run deploy.sh again."
     fi
+
+    if ! av_enabled=$(env_value "$env_file" ANTIVIRUS_ENABLED); then
+        av_enabled=true
+    fi
+    av_socket=$(env_value "$env_file" ANTIVIRUS_CLAMD_SOCKET || true)
+    av_socket=${av_socket:-unix:///var/run/clamav/clamd.ctl}
+    case $(printf '%s' "$av_enabled" | tr '[:upper:]' '[:lower:]') in
+        true|'(true)')
+            case $av_socket in
+                unix://*)
+                    av_path=${av_socket#unix://}
+                    if [ ! -S "$av_path" ]; then
+                        refuse "the ClamAV socket $av_path was not found. Install and start ClamAV with: bash setup-antivirus.sh (sudo, about 200 MB on the first run), then run deploy.sh again."
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
 
     backup_keep=${DEPLOY_BACKUP_KEEP:-5}
     if [[ ! $backup_keep =~ ^[1-9][0-9]{0,3}$ ]]; then
@@ -196,6 +216,13 @@ main() {
     if ! php artisan security:check-redis; then
         echo
         echo "The Redis check failed (see above). The app stays in maintenance mode and Horizon is paused. Set maxmemory-policy noeviction on the Redis server, then run deploy.sh again."
+        exit 1
+    fi
+
+    step "Antivirus (ClamAV must detect the EICAR test file)"
+    if ! php artisan security:check-antivirus; then
+        echo
+        echo "The antivirus check failed (see above). The app stays in maintenance mode and Horizon is paused. Start ClamAV with: bash setup-antivirus.sh, then run deploy.sh again."
         exit 1
     fi
 

@@ -139,8 +139,15 @@ const ENV_CHECK_LINES = [
     'mail_daily_prefix' => 'FAIL  MAIL_DAILY_BUDGET is "',
     'mail_daily_suffix' => '", not a positive whole number: task mail and invitations could use up the sending service\'s quota and stop password resets. Set it below the service\'s daily quota, e.g. MAIL_DAILY_BUDGET=80 for 100 mails a day.',
     'mail_hourly_prefix' => 'FAIL  MAIL_HOURLY_BUDGET is "',
+    'antivirus_off_suffix' => ': attachments of the Send email action would leave the server without a virus scan. Remove the line or set ANTIVIRUS_ENABLED=true, and install ClamAV with setup-antivirus.sh.',
+    'antivirus_allow' => 'WARN  ANTIVIRUS_WHEN_UNAVAILABLE is allow: while ClamAV is down, Send email attachments leave the server without a virus scan (logged as contact_mail.attachment_not_scanned). Remove the line to refuse them instead.',
     'mail_hourly_suffix' => '", not a whole number: the app reads it as no hourly budget. Set a whole number below the sending service\'s hourly quota, or 0 when it has none.',
 ];
+
+function envCheckAntivirusOffLine(string $shown): string
+{
+    return 'FAIL  ANTIVIRUS_ENABLED is "'.$shown.'"'.ENV_CHECK_LINES['antivirus_off_suffix'];
+}
 
 function envCheckBudgetLine(string $window, string $value): string
 {
@@ -246,6 +253,14 @@ dataset('env check single failures', [
     'MAIL_HOURLY_BUDGET=abc' => [['MAIL_HOURLY_BUDGET' => 'abc'], envCheckBudgetLine('hourly', 'abc')],
     'MAIL_HOURLY_BUDGET=-1' => [['MAIL_HOURLY_BUDGET' => '-1'], envCheckBudgetLine('hourly', '-1')],
     'MAIL_HOURLY_BUDGET=1.5' => [['MAIL_HOURLY_BUDGET' => '1.5'], envCheckBudgetLine('hourly', '1.5')],
+    'ANTIVIRUS_ENABLED=false' => [['ANTIVIRUS_ENABLED' => 'false'], envCheckAntivirusOffLine('false')],
+    'ANTIVIRUS_ENABLED=0' => [['ANTIVIRUS_ENABLED' => '0'], envCheckAntivirusOffLine('0')],
+    'ANTIVIRUS_ENABLED=1' => [['ANTIVIRUS_ENABLED' => '1'], envCheckAntivirusOffLine('1')],
+    'ANTIVIRUS_ENABLED=yes' => [['ANTIVIRUS_ENABLED' => 'yes'], envCheckAntivirusOffLine('yes')],
+    'ANTIVIRUS_ENABLED=(false)' => [['ANTIVIRUS_ENABLED' => '(false)'], envCheckAntivirusOffLine('(false)')],
+    'ANTIVIRUS_ENABLED=null' => [['ANTIVIRUS_ENABLED' => 'null'], envCheckAntivirusOffLine('null')],
+    'ANTIVIRUS_ENABLED=(empty)' => [['ANTIVIRUS_ENABLED' => '(empty)'], envCheckAntivirusOffLine('(empty)')],
+    'ANTIVIRUS_ENABLED empty' => [['ANTIVIRUS_ENABLED' => ''], envCheckAntivirusOffLine('')],
 ]);
 
 it('reports exactly one failure', function (array $changes, string $line) {
@@ -256,7 +271,7 @@ it('reports exactly one failure', function (array $changes, string $line) {
         ->and(end($result['lines']))->toBe('Production env check: 1 failure(s), 0 warning(s).');
 })->with('env check single failures');
 
-test('queue and proxy settings that are fine give no line', function (array $changes) {
+test('queue, proxy, mail and antivirus settings that are fine give no line', function (array $changes) {
     $dir = envCheckDirectory($changes);
 
     $result = envCheckRun($dir);
@@ -284,6 +299,14 @@ test('queue and proxy settings that are fine give no line', function (array $cha
     'postmark with a key' => [['MAIL_MAILER' => 'postmark', 'POSTMARK_API_KEY' => 'pm-live-key-2026']],
     'ses with both keys' => [['MAIL_MAILER' => 'ses', 'AWS_ACCESS_KEY_ID' => 'AKIAEXAMPLE', 'AWS_SECRET_ACCESS_KEY' => 'aws-secret-2026']],
     'ses-v2 with both keys' => [['MAIL_MAILER' => 'ses-v2', 'AWS_ACCESS_KEY_ID' => 'AKIAEXAMPLE', 'AWS_SECRET_ACCESS_KEY' => 'aws-secret-2026']],
+    'ANTIVIRUS_ENABLED=true' => [['ANTIVIRUS_ENABLED' => 'true']],
+    'ANTIVIRUS_ENABLED=TRUE' => [['ANTIVIRUS_ENABLED' => 'TRUE']],
+    'ANTIVIRUS_ENABLED=(true)' => [['ANTIVIRUS_ENABLED' => '(true)']],
+    'ANTIVIRUS_ENABLED quoted' => [['ANTIVIRUS_ENABLED' => '"true"']],
+    'ANTIVIRUS_ENABLED with a comment' => [['ANTIVIRUS_ENABLED' => 'true # on in prod']],
+    'ANTIVIRUS_WHEN_UNAVAILABLE=refuse' => [['ANTIVIRUS_WHEN_UNAVAILABLE' => 'refuse']],
+    'ANTIVIRUS_WHEN_UNAVAILABLE=ALLOW' => [['ANTIVIRUS_WHEN_UNAVAILABLE' => 'ALLOW']],
+    'ANTIVIRUS_WHEN_UNAVAILABLE=Allow' => [['ANTIVIRUS_WHEN_UNAVAILABLE' => 'Allow']],
 ]);
 
 test('a Mailpit env copied to production fails three times', function () {
@@ -329,6 +352,8 @@ dataset('env check single warnings', [
     'LOG_STACK=single,stderr' => [['LOG_STACK' => 'single,stderr'], ENV_CHECK_LINES['log_single']],
     'LOG_CHANNEL=single' => [['LOG_CHANNEL' => 'single'], ENV_CHECK_LINES['log_single']],
     'REDIS_PASSWORD=null' => [['REDIS_PASSWORD' => 'null'], ENV_CHECK_LINES['redis']],
+    'ANTIVIRUS_WHEN_UNAVAILABLE=allow' => [['ANTIVIRUS_WHEN_UNAVAILABLE' => 'allow'], ENV_CHECK_LINES['antivirus_allow']],
+    'ANTIVIRUS_WHEN_UNAVAILABLE quoted allow' => [['ANTIVIRUS_WHEN_UNAVAILABLE' => '"allow"'], ENV_CHECK_LINES['antivirus_allow']],
     'APP_URL local https' => [['APP_URL' => 'https://crm.test'], 'WARN  APP_URL points to a local address ("https://crm.test"): set the public address of the application.'],
 ]);
 
@@ -339,6 +364,15 @@ it('reports exactly one warning and exits 0', function (array $changes, string $
         ->and($result['lines'])->toContain($line)
         ->and(end($result['lines']))->toBe('Production env check: 0 failure(s), 1 warning(s).');
 })->with('env check single warnings');
+
+test('a disabled antivirus and allow mode together give one failure and one warning', function () {
+    $result = envCheckRun(envCheckDirectory(['ANTIVIRUS_ENABLED' => 'false', 'ANTIVIRUS_WHEN_UNAVAILABLE' => 'allow']));
+
+    expect($result['code'])->toBe(1)
+        ->and($result['lines'])->toContain(envCheckAntivirusOffLine('false'))
+        ->and($result['lines'])->toContain(ENV_CHECK_LINES['antivirus_allow'])
+        ->and(end($result['lines']))->toBe('Production env check: 1 failure(s), 1 warning(s).');
+});
 
 test('an env file readable by others warns with its mode', function () {
     $result = envCheckRun(envCheckDirectory(mode: 0644));

@@ -40,6 +40,9 @@ function deployHarness(array $changes = [], bool $withEnv = true): array
     $bin = deployTempDir('deploy-bin');
     $backup = deployTempDir('deploy-backup');
     $log = $bin.'/stub.log';
+    $sockDir = deployTempDir('deploy-sock');
+    $server = stream_socket_server('unix://'.$sockDir.'/clamd.ctl');
+    fclose($server);
 
     copy(base_path('deploy.sh'), $dir.'/deploy.sh');
 
@@ -60,6 +63,7 @@ SH);
             'DB_DATABASE' => 'crm_prod',
             'DB_USERNAME' => 'crm',
             'DB_PASSWORD' => '"'.DEPLOY_PASSWORD.'"',
+            'ANTIVIRUS_CLAMD_SOCKET' => 'unix://'.$sockDir.'/clamd.ctl',
         ], $changes);
 
         $lines = [];
@@ -162,6 +166,7 @@ function deployHappyLog(array $h): array
         'php artisan optimize',
         'env-check',
         'php artisan security:check-redis',
+        'php artisan security:check-antivirus',
         'php artisan horizon:terminate',
         'php artisan up',
     ];
@@ -310,6 +315,7 @@ test('a failing env check keeps the app down and Horizon paused', function () {
     expect($result['code'])->toBe(1)
         ->and(end($log))->toBe('env-check')
         ->and($log)->not->toContain('php artisan security:check-redis')
+        ->and($log)->not->toContain('php artisan security:check-antivirus')
         ->and($log)->not->toContain('php artisan horizon:terminate')
         ->and($log)->not->toContain('php artisan up')
         ->and($result['output'])->toContain('The production .env check failed (see above). The app stays in maintenance mode and Horizon is paused.')
@@ -325,9 +331,25 @@ test('a failing Redis check keeps the app down and Horizon paused', function () 
 
     expect($result['code'])->toBe(1)
         ->and(end($log))->toBe('php artisan security:check-redis')
+        ->and($log)->not->toContain('php artisan security:check-antivirus')
         ->and($log)->not->toContain('php artisan horizon:terminate')
         ->and($log)->not->toContain('php artisan up')
         ->and($result['output'])->toContain('The Redis check failed (see above). The app stays in maintenance mode and Horizon is paused. Set maxmemory-policy noeviction on the Redis server, then run deploy.sh again.')
+        ->and($result['output'])->not->toContain('Deploy finished.')
+        ->and($result['output'])->not->toContain('DEPLOY FAILED');
+});
+
+test('a failing antivirus check keeps the app down and Horizon paused', function () {
+    $h = deployHarness();
+
+    $result = deployRun($h, ['STUB_FAIL' => 'php artisan security:check-antivirus']);
+    $log = deployLog($h);
+
+    expect($result['code'])->toBe(1)
+        ->and(end($log))->toBe('php artisan security:check-antivirus')
+        ->and($log)->not->toContain('php artisan horizon:terminate')
+        ->and($log)->not->toContain('php artisan up')
+        ->and($result['output'])->toContain('The antivirus check failed (see above). The app stays in maintenance mode and Horizon is paused. Start ClamAV with: bash setup-antivirus.sh, then run deploy.sh again.')
         ->and($result['output'])->not->toContain('Deploy finished.')
         ->and($result['output'])->not->toContain('DEPLOY FAILED');
 });
@@ -407,6 +429,72 @@ test('preflight refusals change nothing', function (array $changes, array $env, 
     'keep is junk' => [[], ['DEPLOY_BACKUP_KEEP' => '5; rm -rf'], true, 'Deploy stopped: DEPLOY_BACKUP_KEEP must be a whole number of 1 or more.'],
     'keep is negative' => [[], ['DEPLOY_BACKUP_KEEP' => '-1'], true, 'Deploy stopped: DEPLOY_BACKUP_KEEP must be a whole number of 1 or more.'],
 ]);
+
+test('a missing ClamAV socket stops the deploy before anything runs', function (string $case) {
+    $missing = deployTempDir('deploy-nosock').'/missing.ctl';
+    $plain = deployTempDir('deploy-nosock').'/plain.ctl';
+    file_put_contents($plain, 'not a socket');
+
+    [$changes, $path] = match ($case) {
+        'no file at the path' => [['ANTIVIRUS_CLAMD_SOCKET' => 'unix://'.$missing], $missing],
+        'a regular file, no socket' => [['ANTIVIRUS_CLAMD_SOCKET' => 'unix://'.$plain], $plain],
+        'quoted value' => [['ANTIVIRUS_CLAMD_SOCKET' => '"unix://'.$missing.'"'], $missing],
+        'ANTIVIRUS_ENABLED=TRUE' => [['ANTIVIRUS_ENABLED' => 'TRUE', 'ANTIVIRUS_CLAMD_SOCKET' => 'unix://'.$missing], $missing],
+        'ANTIVIRUS_ENABLED=(true)' => [['ANTIVIRUS_ENABLED' => '(true)', 'ANTIVIRUS_CLAMD_SOCKET' => 'unix://'.$missing], $missing],
+        'ANTIVIRUS_ENABLED=true' => [['ANTIVIRUS_ENABLED' => 'true', 'ANTIVIRUS_CLAMD_SOCKET' => 'unix://'.$missing], $missing],
+        'default socket path' => [['ANTIVIRUS_CLAMD_SOCKET' => null], '/var/run/clamav/clamd.ctl'],
+    };
+
+    if ($case === 'default socket path' && file_exists($path)) {
+        $this->markTestSkipped('This machine has ClamAV at the default socket path.');
+    }
+
+    $h = deployHarness($changes);
+    $result = deployRun($h);
+
+    expect($result['code'])->toBe(1)
+        ->and($result['output'])->toContain('Deploy stopped: the ClamAV socket '.$path.' was not found. Install and start ClamAV with: bash setup-antivirus.sh (sudo, about 200 MB on the first run), then run deploy.sh again.')
+        ->and(deployLog($h))->toBe([])
+        ->and(deployDumps($h))->toBe([])
+        ->and(file_exists($h['backup'].'/.deploy.lock'))->toBeFalse();
+})->with([
+    'no file at the path',
+    'a regular file, no socket',
+    'quoted value',
+    'ANTIVIRUS_ENABLED=TRUE',
+    'ANTIVIRUS_ENABLED=(true)',
+    'ANTIVIRUS_ENABLED=true',
+    'default socket path',
+]);
+
+test('no preflight socket check when it does not apply', function (array $extra) {
+    $missing = sys_get_temp_dir().'/deploy-missing-'.Str::random(8).'.ctl';
+    $h = deployHarness(array_merge(['ANTIVIRUS_CLAMD_SOCKET' => 'unix://'.$missing], $extra));
+
+    $result = deployRun($h);
+
+    expect($result['output'])->not->toContain('the ClamAV socket')
+        ->and(deployLog($h))->toContain('env-check');
+})->with([
+    'disabled with false' => [['ANTIVIRUS_ENABLED' => 'false']],
+    'disabled with 1' => [['ANTIVIRUS_ENABLED' => '1']],
+    'disabled with a quoted false' => [['ANTIVIRUS_ENABLED' => '"false"']],
+    'tcp socket' => [['ANTIVIRUS_CLAMD_SOCKET' => 'tcp://127.0.0.1:3310']],
+]);
+
+test('the ClamAV socket value is read as text and never executed', function () {
+    $h = deployHarness(['ANTIVIRUS_CLAMD_SOCKET' => "'unix://\$(touch HACK_SOCKET)`touch HACK_SOCKET_TICK`'"]);
+
+    $result = deployRun($h);
+
+    expect($result['code'])->toBe(1)
+        ->and($result['output'])->toContain('Deploy stopped: the ClamAV socket $(touch HACK_SOCKET)`touch HACK_SOCKET_TICK` was not found.')
+        ->and(file_exists($h['dir'].'/HACK_SOCKET'))->toBeFalse()
+        ->and(file_exists($h['dir'].'/HACK_SOCKET_TICK'))->toBeFalse()
+        ->and(file_exists(getcwd().'/HACK_SOCKET'))->toBeFalse()
+        ->and(file_exists(getcwd().'/HACK_SOCKET_TICK'))->toBeFalse()
+        ->and(deployLog($h))->toBe([]);
+});
 
 test('an empty DB_URL line does not block the deploy', function () {
     $h = deployHarness(['DB_URL' => '']);
