@@ -139,8 +139,8 @@ const ENV_CHECK_LINES = [
     'mail_daily_prefix' => 'FAIL  MAIL_DAILY_BUDGET is "',
     'mail_daily_suffix' => '", not a positive whole number: task mail and invitations could use up the sending service\'s quota and stop password resets. Set it below the service\'s daily quota, e.g. MAIL_DAILY_BUDGET=80 for 100 mails a day.',
     'mail_hourly_prefix' => 'FAIL  MAIL_HOURLY_BUDGET is "',
-    'antivirus_off_suffix' => ': attachments of the Send email action would leave the server without a virus scan. Remove the line or set ANTIVIRUS_ENABLED=true, and install ClamAV with setup-antivirus.sh.',
-    'antivirus_allow' => 'WARN  ANTIVIRUS_WHEN_UNAVAILABLE is allow: while ClamAV is down, Send email attachments leave the server without a virus scan (logged as contact_mail.attachment_not_scanned). Remove the line to refuse them instead.',
+    'antivirus_off_suffix' => ': Send email attachments, organization logos and import files would be accepted without a virus scan. Remove the line or set ANTIVIRUS_ENABLED=true, and install ClamAV with setup-antivirus.sh.',
+    'antivirus_allow' => 'WARN  ANTIVIRUS_WHEN_UNAVAILABLE is allow: while ClamAV is down, Send email attachments, organization logos and import files are accepted without a virus scan (logged as contact_mail.attachment_not_scanned and file_upload.not_scanned). Remove the line to refuse them instead.',
     'mail_hourly_suffix' => '", not a whole number: the app reads it as no hourly budget. Set a whole number below the sending service\'s hourly quota, or 0 when it has none.',
 ];
 

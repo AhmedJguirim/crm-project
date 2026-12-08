@@ -10,6 +10,7 @@ use App\Filament\Support\OrganizationTimezoneSelect;
 use App\Models\Organization;
 use App\Models\User;
 use App\Support\NotificationText;
+use App\Support\Security\UploadIsVirusFree;
 use App\Support\Tenancy\CurrentOrganization;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
@@ -51,6 +52,7 @@ class EditOrganization extends EditTenantProfile
                     ->imageEditor()
                     ->directory('organization-logos')
                     ->maxSize(2048)
+                    ->rule(new UploadIsVirusFree('organization_logo'))
                     ->helperText('PNG, JPEG, GIF or WebP logos are printed on your invoices.')
                     ->nullable(),
 

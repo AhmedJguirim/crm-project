@@ -14,6 +14,7 @@ use App\Services\Imports\ImportCellParser;
 use App\Services\Imports\ImportFileIsNotBinary;
 use App\Support\NotificationText;
 use App\Support\Security\SecurityLog;
+use App\Support\Security\UploadIsVirusFree;
 use App\Support\Tenancy\CurrentOrganization;
 use App\Support\Tenancy\ImportExportLimits;
 use Filament\Actions\Action;
@@ -84,6 +85,7 @@ class ListCompanies extends ListRecords
                         ->label('File')
                         ->helperText('CSV or Excel (.xlsx). Comma- or semicolon-separated CSV files are accepted. The first row must contain the column headers — use the Excel template for the expected columns. Separate several multi-select values with "'.ImportCellParser::MULTI_VALUE_SEPARATOR.'". Write dates as dd-mm-yyyy (or yyyy-mm-dd). A company that already exists is not updated in "Create only" mode. Up to '.$maximumSize.' and '.number_format(ContactImportFileReader::MAX_DATA_ROWS).' rows.')
                         ->rule(new ImportFileIsNotBinary)
+                        ->rule(new UploadIsVirusFree('company_import'))
                         ->acceptedFileTypes([
                             'text/csv',
                             'application/csv',

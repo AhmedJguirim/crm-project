@@ -384,11 +384,11 @@ if is_set ANTIVIRUS_ENABLED; then
     antivirus_enabled=$(value_or_default ANTIVIRUS_ENABLED "")
     case $(lower "$antivirus_enabled") in
         true|'(true)') ;;
-        *) fail "ANTIVIRUS_ENABLED is \"$antivirus_enabled\": attachments of the Send email action would leave the server without a virus scan. Remove the line or set ANTIVIRUS_ENABLED=true, and install ClamAV with setup-antivirus.sh." ;;
+        *) fail "ANTIVIRUS_ENABLED is \"$antivirus_enabled\": Send email attachments, organization logos and import files would be accepted without a virus scan. Remove the line or set ANTIVIRUS_ENABLED=true, and install ClamAV with setup-antivirus.sh." ;;
     esac
 fi
 if [ "$(value_or_default ANTIVIRUS_WHEN_UNAVAILABLE refuse)" = "allow" ]; then
-    warn "ANTIVIRUS_WHEN_UNAVAILABLE is allow: while ClamAV is down, Send email attachments leave the server without a virus scan (logged as contact_mail.attachment_not_scanned). Remove the line to refuse them instead."
+    warn "ANTIVIRUS_WHEN_UNAVAILABLE is allow: while ClamAV is down, Send email attachments, organization logos and import files are accepted without a virus scan (logged as contact_mail.attachment_not_scanned and file_upload.not_scanned). Remove the line to refuse them instead."
 fi
 
 if [ "$failures" -eq 0 ] && [ "$warnings" -eq 0 ]; then

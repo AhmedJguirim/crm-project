@@ -9,6 +9,7 @@ use App\Filament\Support\OrganizationTimezoneSelect;
 use App\Models\Organization;
 use App\Models\User;
 use App\Support\NotificationText;
+use App\Support\Security\UploadIsVirusFree;
 use App\Support\Tenancy\InvitationLimits;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
@@ -99,6 +100,7 @@ class RegisterOrganization extends RegisterTenant
                     ->imageEditor()
                     ->directory('organization-logos')
                     ->maxSize(2048)
+                    ->rule(new UploadIsVirusFree('organization_logo'))
                     ->nullable(),
             ]);
     }
