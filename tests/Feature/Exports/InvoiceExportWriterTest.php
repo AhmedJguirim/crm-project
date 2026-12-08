@@ -11,6 +11,7 @@ use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
 use App\Models\User;
+use App\Services\Contacts\ContactEraser;
 use App\Services\Exports\ExportCells;
 use App\Services\Imports\TextPreservingExcelReader;
 use App\Services\InvoiceExportWriter;
@@ -343,6 +344,29 @@ it('keeps the contact of a soft-deleted contact', function () {
 
     expect($row[15])->toBe('Hélène Durand')
         ->and($row[16])->toBe('helene@example.com');
+});
+
+it('writes the bill-to kept on the invoice of an erased contact', function () {
+    expect(app(ContactEraser::class)->erase($this->contact, $this->user))->toBeTrue();
+
+    $rowA = ($this->writer)()->invoiceRow(($this->loadInvoice)($this->invoiceA), ExportFormat::Csv);
+    $rowB = ($this->writer)()->invoiceRow(($this->loadInvoice)($this->invoiceB), ExportFormat::Csv);
+
+    expect($rowA[14])->toBe($this->contact->id)
+        ->and($rowA[15])->toBe('Hélène Durand')
+        ->and($rowA[16])->toBe('helene@example.com')
+        ->and($rowB[14])->toBe($this->contact->id)
+        ->and($rowB[15])->toBe('Erased contact #'.$this->contact->id)
+        ->and($rowB[16])->toBe('');
+});
+
+it('neutralises a kept bill-to name that starts with a formula', function () {
+    $this->contact->update(['name' => '=HYPERLINK("http://evil.test")']);
+    expect(app(ContactEraser::class)->erase($this->contact, $this->user))->toBeTrue();
+
+    $row = ($this->writer)()->invoiceRow(($this->loadInvoice)($this->invoiceA), ExportFormat::Csv);
+
+    expect($row[15])->toBe('\'=HYPERLINK("http://evil.test")');
 });
 
 it('neutralises a formula in the notes and in the payment reference in a CSV inside the ZIP', function (string $value) {

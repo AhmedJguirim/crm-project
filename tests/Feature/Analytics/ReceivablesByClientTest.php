@@ -9,6 +9,7 @@ use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\User;
+use App\Services\Contacts\ContactEraser;
 use App\Services\Reports\Receivables;
 use Filament\Facades\Filament;
 use Illuminate\Support\Carbon;
@@ -263,4 +264,17 @@ test('another organization invoices never appear', function () {
     expect(array_column($rows, 'client'))->not->toContain('Hooli')
         ->and($rows['total']['total'])->toBe(1950.0)
         ->and($rows['total']['invoices'])->toBe(4);
+});
+
+test('an erased contact\'s receivable is listed under the contact with the kept name', function () {
+    ($this->background)();
+    $before = ($this->byClient)();
+
+    expect(app(ContactEraser::class)->erase($this->nora, $this->alice))->toBeTrue();
+
+    $rows = ($this->byClient)();
+
+    expect($rows)->not->toHaveKey('company-'.$this->initech->id)
+        ->and($rows['contact-'.$this->nora->id])->toMatchArray(['client' => 'Nora Nash (deleted)', 'kind' => 'Contact', 'invoices' => 1, 'over_90' => 400.0, 'total' => 400.0])
+        ->and($rows['total'])->toBe($before['total']);
 });

@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\User;
+use App\Services\Contacts\ContactEraser;
 use App\Services\Reports\RevenueByClient;
 use App\Support\Reports\ReportPeriod;
 use Filament\Facades\Filament;
@@ -316,3 +317,70 @@ test('every role gets the same rows', function (OrganizationRole $role) {
 
     expect(($this->thisMonth)()['total']['collected'])->toBe(14500.0);
 })->with([OrganizationRole::Owner, OrganizationRole::Admin, OrganizationRole::Member, OrganizationRole::Viewer]);
+
+test('an erased contact\'s companyless invoices count under the contact with the kept name', function () {
+    $before = ($this->thisMonth)();
+    $nora = $this->money->contacts['Nora Nash'];
+
+    expect(app(ContactEraser::class)->erase($nora, $this->money->alice))->toBeTrue();
+
+    $rows = ($this->thisMonth)();
+
+    expect($rows)->not->toHaveKey('company-'.$this->money->companies['Northwind']->id)
+        ->and($rows['contact-'.$nora->id])->toMatchArray(['client' => 'Nora Nash (deleted)', 'kind' => 'Contact', 'is_total' => false, 'collected' => 6000.0, 'outstanding' => 3000.0])
+        ->and($rows['company-'.$this->money->companies['Initech']->id]['outstanding'])->toBe($before['company-'.$this->money->companies['Initech']->id]['outstanding'])
+        ->and($rows['total'])->toBe($before['total']);
+});
+
+test('the report costs one extra query when contacts are erased, however many', function () {
+    $count = function (): int {
+        $queries = 0;
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+        ($this->thisMonth)();
+
+        return $queries;
+    };
+
+    $before = $count();
+
+    expect(app(ContactEraser::class)->erase($this->money->contacts['Nora Nash'], $this->money->alice))->toBeTrue()
+        ->and($count())->toBe($before + 1);
+
+    foreach (range(1, 5) as $n) {
+        $contact = Contact::factory()->create(['organization_id' => $this->money->org->id, 'name' => 'Erased '.$n]);
+        $invoice = $this->money->invoice('X'.$n, $contact, null, $this->money->alice, InvoiceStatus::Paid, '100', '100');
+        $this->money->ledger($invoice, '100', '2026-10-05');
+        expect(app(ContactEraser::class)->erase($contact, $this->money->alice))->toBeTrue();
+    }
+
+    expect($count())->toBe($before + 1);
+});
+
+test('another organization\'s kept names never leak into the report', function () {
+    $nora = $this->money->contacts['Nora Nash'];
+    expect(app(ContactEraser::class)->erase($nora, $this->money->alice))->toBeTrue();
+
+    [$founder, $org] = ($this->freshOrg)();
+    $otherNora = Contact::factory()->create(['organization_id' => $org->id, 'name' => 'Nora Nash']);
+    $invoice = $this->money->invoice('F', $otherNora, null, $founder, InvoiceStatus::Paid, '100', '100', $org);
+    $this->money->ledger($invoice, '100', '2026-10-05');
+    expect(app(ContactEraser::class)->erase($otherNora, $founder))->toBeTrue();
+
+    $this->actingAs($this->money->alice);
+    Filament::setTenant($this->money->org);
+
+    $rows = ($this->thisMonth)();
+
+    expect($rows['contact-'.$nora->id]['collected'])->toBe(6000.0)
+        ->and($rows)->not->toHaveKey('contact-'.$otherNora->id);
+});
+
+test('a draft of an erased contact does not hide the kept name', function () {
+    $nora = $this->money->contacts['Nora Nash'];
+    $this->money->invoice('DR', $nora, null, $this->money->alice, InvoiceStatus::Draft, '100', '0');
+
+    expect(app(ContactEraser::class)->erase($nora, $this->money->alice))->toBeTrue()
+        ->and(($this->thisMonth)()['contact-'.$nora->id]['client'])->toBe('Nora Nash (deleted)');
+});

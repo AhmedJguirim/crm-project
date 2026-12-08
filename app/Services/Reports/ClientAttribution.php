@@ -5,11 +5,13 @@ namespace App\Services\Reports;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
+use App\Models\Invoice;
 use Illuminate\Support\Collection;
 
 /**
  * Decides which client (a company or a contact) an invoice counts for in the per-client reports: the company it is
- * billed to, else the company of its deal, else its contact's only live company, else the contact itself.
+ * billed to, else the company of its deal, else its contact's only live company, else the contact itself. An erased
+ * contact's row is labelled with the name kept on its invoices.
  */
 final class ClientAttribution
 {
@@ -40,7 +42,13 @@ final class ClientAttribution
             ? collect()
             : Contact::withTrashed()->whereIn('id', $contactIds)->with('companies:id,name')->get()->keyBy('id');
 
-        return function (?int $companyId, ?int $contactId, ?int $dealId) use ($dealCompanyIds, $companies, $contacts): array {
+        $erasedIds = $contacts->filter(fn (Contact $contact): bool => $contact->isErased())->keys();
+
+        $keptNames = $erasedIds->isEmpty()
+            ? collect()
+            : Invoice::query()->whereIn('contact_id', $erasedIds)->whereNotNull('billing_contact_name')->distinct()->pluck('billing_contact_name', 'contact_id');
+
+        return function (?int $companyId, ?int $contactId, ?int $dealId) use ($dealCompanyIds, $companies, $contacts, $keptNames): array {
             $company = $companyId !== null ? $companies->get($companyId) : null;
 
             if (! $company instanceof Company && $dealId !== null && $dealCompanyIds->has($dealId)) {
@@ -65,7 +73,7 @@ final class ClientAttribution
 
             return [
                 'key' => 'contact-'.$contactId,
-                'label' => ($contact?->name ?? 'Contact #'.$contactId).($contact?->trashed() ? ' (deleted)' : ''),
+                'label' => ($keptNames->get($contactId) ?? $contact?->name ?? 'Contact #'.$contactId).($contact?->trashed() ? ' (deleted)' : ''),
                 'kind' => 'Contact',
             ];
         };

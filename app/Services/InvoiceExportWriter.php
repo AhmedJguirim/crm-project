@@ -104,12 +104,15 @@ class InvoiceExportWriter
     /**
      * The cells of one invoice, in the order of `invoiceHeaders()`. The invoice needs its `contact` and `company` (a deleted
      * one too), `deal` and `creator` relations loaded, and must be read with `Invoice::withHomeAmount()`; otherwise the home amount
-     * cell is empty. A draft has no home amount either.
+     * cell is empty. A draft has no home amount either. The contact cells are the bill-to kept on the invoice when its
+     * contact was erased (see `Invoice::billToContact()`).
      *
      * @return array<int, string|int|float>
      */
     public function invoiceRow(Invoice $invoice, ExportFormat $format): array
     {
+        $billTo = $invoice->billToContact();
+
         return ExportCells::row([
             (int) $invoice->id,
             (string) $invoice->invoice_number,
@@ -126,8 +129,8 @@ class InvoiceExportWriter
             (string) $invoice->due_at?->format(ImportCellParser::DATE_FORMAT),
             (string) $invoice->paid_at?->format(ImportCellParser::DATE_FORMAT),
             $invoice->contact_id === null ? '' : (int) $invoice->contact_id,
-            (string) $invoice->contact?->name,
-            (string) $invoice->contact?->email,
+            (string) ($billTo['name'] ?? ''),
+            (string) ($billTo['email'] ?? ''),
             $invoice->deal_id === null ? '' : (int) $invoice->deal_id,
             (string) $invoice->deal?->title,
             $invoice->company_id === null ? '' : (int) $invoice->company_id,

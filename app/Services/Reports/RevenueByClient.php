@@ -19,7 +19,7 @@ use Illuminate\Database\Query\JoinClause;
  * invoices as of today, tax included.
  * An invoice counts for the company it is billed to; without one, for the company of its deal; without a deal company,
  * for its contact's company when the contact has exactly one live company; otherwise for the contact itself. Soft-deleted companies and contacts keep their row,
- * labelled "(deleted)". The owner filter is the invoice creator. Every amount is in the home currency, each invoice at its frozen exchange rate.
+ * labelled "(deleted)". An erased contact's row is labelled with the name kept on its invoices. The owner filter is the invoice creator. Every amount is in the home currency, each invoice at its frozen exchange rate.
  */
 final class RevenueByClient
 {
