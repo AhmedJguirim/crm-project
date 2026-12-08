@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Contacts\Pages;
 
 use App\Filament\Actions\EraseContactAction;
+use App\Filament\Actions\ExportContactDataAction;
 use App\Filament\Actions\LogActivityAction;
 use App\Filament\Actions\MergeContactsAction;
 use App\Filament\Actions\QuickTaskAction;
@@ -110,6 +111,9 @@ class ViewContact extends Page
                 }),
 
             EditAction::make()
+                ->record($this->getRecord()),
+
+            ExportContactDataAction::make()
                 ->record($this->getRecord()),
 
             EraseContactAction::make()

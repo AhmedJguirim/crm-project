@@ -174,4 +174,38 @@ class Contact extends Model
     {
         return $this->belongsToMany(Segment::class)->withTimestamps();
     }
+
+    /**
+     * The ids of every contact merged into this one, directly or through a chain, deepest first.
+     *
+     * @return list<int>
+     */
+    public function mergedInIds(): array
+    {
+        $visited = [$this->id => true];
+        $levels = [];
+        $frontier = [$this->id];
+
+        while ($frontier !== []) {
+            $next = self::withTrashed()
+                ->forOrganization($this->organization_id)
+                ->whereIn('merged_into_id', $frontier)
+                ->pluck('id')
+                ->map(fn (mixed $id): int => (int) $id)
+                ->reject(fn (int $id): bool => isset($visited[$id]))
+                ->all();
+
+            foreach ($next as $id) {
+                $visited[$id] = true;
+            }
+
+            if ($next !== []) {
+                $levels[] = $next;
+            }
+
+            $frontier = $next;
+        }
+
+        return array_merge(...array_reverse($levels ?: [[]]));
+    }
 }

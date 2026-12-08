@@ -39,14 +39,15 @@ class DownloadExportController extends Controller
         'tasks' => Task::class,
         'activities' => Activity::class,
         'invoices' => Invoice::class,
+        'contactdata' => Contact::class,
     ];
 
     /**
-     * The prefixes of the exports that are a ZIP; a `.zip` file with any other prefix is refused.
+     * The prefixes of the exports that are a ZIP (the invoices and contact data exports); a `.zip` file with any other prefix is refused.
      *
      * @var array<int, string>
      */
-    private const ZIP_PREFIXES = ['invoices'];
+    private const ZIP_PREFIXES = ['invoices', 'contactdata'];
 
     public function __invoke(Request $request): StreamedResponse|Response
     {

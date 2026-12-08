@@ -47,8 +47,10 @@ trait QueuesExports
      * @param  string|null  $downloadExtension  The extension of the download name when it is not the format's (a ZIP).
      * @param  int|null  $segmentId  Set by the segment export: the security log then says `segment` and this id, never the
      *                               file label, which carries the segment's name.
+     * @param  int|null  $contactId  Set by the contact data export: the security log then says `contact-data` and this id, never the
+     *                               file label.
      */
-    protected static function queueExport(array $ids, ExportFormat $format, string $fileLabel, string $jobClass, ?string $downloadExtension = null, ?int $segmentId = null): void
+    protected static function queueExport(array $ids, ExportFormat $format, string $fileLabel, string $jobClass, ?string $downloadExtension = null, ?int $segmentId = null, ?int $contactId = null): void
     {
         if ($ids === []) {
             Notification::make()->warning()->title('Nothing to export.')->send();
@@ -80,10 +82,15 @@ trait QueuesExports
         )->holdingSlot(ImportExportLimits::EXPORTS, $slot);
 
         SecurityLog::info('data.export_queued', auth()->user(), [
-            'list' => $segmentId === null ? $fileLabel : 'segment',
+            'list' => match (true) {
+                $segmentId !== null => 'segment',
+                $contactId !== null => 'contact-data',
+                default => $fileLabel,
+            },
             'format' => $format->value,
             'rows' => count($ids),
             ...($segmentId === null ? [] : ['segment_id' => $segmentId]),
+            ...($contactId === null ? [] : ['contact_id' => $contactId]),
         ]);
 
         Notification::make()

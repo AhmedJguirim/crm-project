@@ -168,7 +168,7 @@ describe('the access of the user at download time', function () {
 
         $response->assertOk();
         expect($response->streamedContent())->toBe("{$prefix} bytes");
-    })->with([OrganizationRole::Admin, OrganizationRole::Owner])->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices']);
+    })->with([OrganizationRole::Admin, OrganizationRole::Owner])->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'contactdata']);
 
     it('refuses a user who was demoted after asking for the export', function (OrganizationRole $role, string $prefix) {
         $file = ($this->stored)('xlsx', 'secret', $prefix);
@@ -179,7 +179,7 @@ describe('the access of the user at download time', function () {
         $this->acme->members()->updateExistingPivot($this->ann->id, ['role' => $role->value]);
 
         ($this->open)($url)->assertForbidden();
-    })->with([OrganizationRole::Member, OrganizationRole::Viewer])->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices']);
+    })->with([OrganizationRole::Member, OrganizationRole::Viewer])->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'contactdata']);
 
     it('refuses a user who was removed from the organization', function (string $prefix) {
         $file = ($this->stored)('xlsx', 'secret', $prefix);
@@ -188,7 +188,7 @@ describe('the access of the user at download time', function () {
         $this->acme->members()->detach($this->ann->id);
 
         ($this->open)($url)->assertForbidden();
-    })->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices']);
+    })->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'contactdata']);
 
     it('refuses a link signed without an organization', function () {
         $file = ($this->stored)();
@@ -252,8 +252,8 @@ describe('the access of the user at download time', function () {
 });
 
 describe('the policy checked for the prefix of the file', function () {
-    it('maps the six exports of today', function () {
-        expect(DownloadExportController::EXPORT_MODELS)->toBe(['contacts' => Contact::class, 'companies' => Company::class, 'deals' => Deal::class, 'tasks' => Task::class, 'activities' => Activity::class, 'invoices' => Invoice::class]);
+    it('maps the seven exports of today', function () {
+        expect(DownloadExportController::EXPORT_MODELS)->toBe(['contacts' => Contact::class, 'companies' => Company::class, 'deals' => Deal::class, 'tasks' => Task::class, 'activities' => Activity::class, 'invoices' => Invoice::class, 'contactdata' => Contact::class]);
     });
 
     it('is told the prefix of every export job', function () {
@@ -266,7 +266,7 @@ describe('the policy checked for the prefix of the file', function () {
                 return $method->invoke((new ReflectionClass($class))->newInstanceWithoutConstructor());
             });
 
-        expect($prefixes)->toHaveCount(6)
+        expect($prefixes)->toHaveCount(7)
             ->and(array_keys(DownloadExportController::EXPORT_MODELS))->toContain(...$prefixes->all());
     });
 
@@ -291,6 +291,7 @@ describe('the policy checked for the prefix of the file', function () {
         'tasks' => ['tasks', Task::class],
         'activities' => ['activities', Activity::class],
         'invoices' => ['invoices', Invoice::class],
+        'contactdata' => ['contactdata', Contact::class],
     ]);
 
     it('refuses an existing file with a prefix that is not in the map before any access check', function (string $file) {
@@ -323,6 +324,17 @@ describe('the invoices ZIP', function () {
 
         $response->assertOk()->assertDownload('invoices-2026-11-16.zip')->assertHeader('Content-Type', 'application/zip');
         expect($response->streamedContent())->toBe('zip bytes');
+    });
+
+    it('downloads a contact data zip file as application/zip and refuses it to a member', function () {
+        $file = ($this->stored)('zip', 'zip bytes', 'contactdata');
+
+        $response = $this->actingAs($this->ann)->get(($this->link)(['file' => $file, 'name' => 'contact-1-data-2026-12-08.zip']));
+
+        $response->assertOk()->assertDownload('contact-1-data-2026-12-08.zip')->assertHeader('Content-Type', 'application/zip');
+        expect($response->streamedContent())->toBe('zip bytes');
+
+        $this->actingAs($this->bob)->get(($this->link)(['file' => $file]))->assertForbidden();
     });
 
     it('still downloads an invoices xlsx and csv under their own content type', function (string $extension, string $type) {

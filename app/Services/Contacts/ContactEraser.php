@@ -56,7 +56,7 @@ class ContactEraser
             }
 
             $organizationId = $locked->organization_id;
-            $mergedIds = $this->mergedInIds($organizationId, $locked->id);
+            $mergedIds = $locked->mergedInIds();
             $ids = [...$mergedIds, $locked->id];
 
             $invoicesKept = $this->keepBillTo($organizationId, $ids);
@@ -92,7 +92,7 @@ class ContactEraser
      */
     public function preview(Contact $contact): array
     {
-        $mergedIds = $this->mergedInIds($contact->organization_id, $contact->id);
+        $mergedIds = $contact->mergedInIds();
 
         return [
             'merged' => count($mergedIds),
@@ -101,40 +101,6 @@ class ContactEraser
                 ->where('status', '!=', InvoiceStatus::Draft)
                 ->count(),
         ];
-    }
-
-    /**
-     * The ids of every contact merged into the contact, directly or through a chain, deepest first.
-     *
-     * @return list<int>
-     */
-    private function mergedInIds(int $organizationId, int $contactId): array
-    {
-        $visited = [$contactId => true];
-        $levels = [];
-        $frontier = [$contactId];
-
-        while ($frontier !== []) {
-            $next = Contact::withTrashed()
-                ->forOrganization($organizationId)
-                ->whereIn('merged_into_id', $frontier)
-                ->pluck('id')
-                ->map(fn (mixed $id): int => (int) $id)
-                ->reject(fn (int $id): bool => isset($visited[$id]))
-                ->all();
-
-            foreach ($next as $id) {
-                $visited[$id] = true;
-            }
-
-            if ($next !== []) {
-                $levels[] = $next;
-            }
-
-            $frontier = $next;
-        }
-
-        return array_merge(...array_reverse($levels ?: [[]]));
     }
 
     /**
