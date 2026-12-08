@@ -8,6 +8,7 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
+use App\Models\Organization;
 use App\Models\Task;
 use App\Support\Security\SecurityLog;
 use App\Support\Tenancy\TenantContext;
@@ -40,14 +41,15 @@ class DownloadExportController extends Controller
         'activities' => Activity::class,
         'invoices' => Invoice::class,
         'contactdata' => Contact::class,
+        'everything' => Organization::class,
     ];
 
     /**
-     * The prefixes of the exports that are a ZIP (the invoices and contact data exports); a `.zip` file with any other prefix is refused.
+     * The prefixes of the exports that are a ZIP (the invoices, contact data and export-everything exports); a `.zip` file with any other prefix is refused.
      *
      * @var array<int, string>
      */
-    private const ZIP_PREFIXES = ['invoices', 'contactdata'];
+    private const ZIP_PREFIXES = ['invoices', 'contactdata', 'everything'];
 
     public function __invoke(Request $request): StreamedResponse|Response
     {

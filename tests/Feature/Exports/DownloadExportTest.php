@@ -252,8 +252,8 @@ describe('the access of the user at download time', function () {
 });
 
 describe('the policy checked for the prefix of the file', function () {
-    it('maps the seven exports of today', function () {
-        expect(DownloadExportController::EXPORT_MODELS)->toBe(['contacts' => Contact::class, 'companies' => Company::class, 'deals' => Deal::class, 'tasks' => Task::class, 'activities' => Activity::class, 'invoices' => Invoice::class, 'contactdata' => Contact::class]);
+    it('maps the eight exports of today', function () {
+        expect(DownloadExportController::EXPORT_MODELS)->toBe(['contacts' => Contact::class, 'companies' => Company::class, 'deals' => Deal::class, 'tasks' => Task::class, 'activities' => Activity::class, 'invoices' => Invoice::class, 'contactdata' => Contact::class, 'everything' => Organization::class]);
     });
 
     it('is told the prefix of every export job', function () {
@@ -266,7 +266,7 @@ describe('the policy checked for the prefix of the file', function () {
                 return $method->invoke((new ReflectionClass($class))->newInstanceWithoutConstructor());
             });
 
-        expect($prefixes)->toHaveCount(7)
+        expect($prefixes)->toHaveCount(8)
             ->and(array_keys(DownloadExportController::EXPORT_MODELS))->toContain(...$prefixes->all());
     });
 
@@ -292,6 +292,7 @@ describe('the policy checked for the prefix of the file', function () {
         'activities' => ['activities', Activity::class],
         'invoices' => ['invoices', Invoice::class],
         'contactdata' => ['contactdata', Contact::class],
+        'everything' => ['everything', Organization::class],
     ]);
 
     it('refuses an existing file with a prefix that is not in the map before any access check', function (string $file) {
@@ -335,6 +336,20 @@ describe('the invoices ZIP', function () {
         expect($response->streamedContent())->toBe('zip bytes');
 
         $this->actingAs($this->bob)->get(($this->link)(['file' => $file]))->assertForbidden();
+    });
+
+    it('downloads an everything zip file as application/zip for the owner and refuses it to an admin', function () {
+        $file = ($this->stored)('zip', 'zip bytes', 'everything');
+
+        $response = $this->actingAs($this->ann)->get(($this->link)(['file' => $file, 'name' => 'everything-2026-12-08.zip']));
+
+        $response->assertOk()->assertDownload('everything-2026-12-08.zip')->assertHeader('Content-Type', 'application/zip');
+        expect($response->streamedContent())->toBe('zip bytes');
+
+        $this->ann->personalOrganization()->members()->attach($this->bob->id, ['role' => OrganizationRole::Admin->value]);
+        $adminLink = URL::temporarySignedRoute('exports.download', now()->addHours(24), ['file' => $file, 'user' => $this->bob->id, 'organization' => $this->ann->personalOrganization()->id]);
+
+        $this->actingAs($this->bob->fresh())->get($adminLink)->assertForbidden();
     });
 
     it('still downloads an invoices xlsx and csv under their own content type', function (string $extension, string $type) {

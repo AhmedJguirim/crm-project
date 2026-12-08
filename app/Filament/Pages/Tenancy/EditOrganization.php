@@ -3,6 +3,7 @@
 namespace App\Filament\Pages\Tenancy;
 
 use App\Actions\Organization\DeleteOrganization;
+use App\Filament\Actions\ExportEverythingAction;
 use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
 use App\Filament\Support\OrganizationCurrencySelect;
 use App\Filament\Support\OrganizationNameInput;
@@ -152,6 +153,7 @@ class EditOrganization extends EditTenantProfile
     protected function getHeaderActions(): array
     {
         return [
+            ExportEverythingAction::make(),
             Action::make('deleteOrganization')
                 ->label('Delete organization')
                 ->icon(Heroicon::OutlinedTrash)

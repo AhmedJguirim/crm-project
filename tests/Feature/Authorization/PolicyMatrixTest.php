@@ -196,6 +196,27 @@ describe('policies', function () {
         'owner' => [OrganizationRole::Owner, true],
     ]);
 
+    it('lets only the owner export everything, and nobody without a tenant', function (OrganizationRole $role, bool $allowed) {
+        $user = ($this->userWith)($role);
+
+        expect(Gate::forUser($user)->allows('export', Organization::class))->toBe($allowed);
+
+        app(TenantContext::class)->set(null);
+
+        expect(Gate::forUser($user)->allows('export', Organization::class))->toBeFalse();
+    })->with([
+        'viewer' => [OrganizationRole::Viewer, false],
+        'member' => [OrganizationRole::Member, false],
+        'admin' => [OrganizationRole::Admin, false],
+        'owner' => [OrganizationRole::Owner, true],
+    ]);
+
+    it('refuses a stranger of the organization to export everything', function () {
+        $stranger = User::factory()->create();
+
+        expect(Gate::forUser($stranger)->allows('export', Organization::class))->toBeFalse();
+    });
+
     it('refuses to erase, edit or restore an erased contact, to erase a merged one, and to export either, for every role', function (OrganizationRole $role) {
         $user = ($this->userWith)($role);
         $erased = Contact::factory()->erased()->create(['organization_id' => $this->acme->id]);

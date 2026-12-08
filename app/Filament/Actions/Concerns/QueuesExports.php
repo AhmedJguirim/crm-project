@@ -49,8 +49,9 @@ trait QueuesExports
      *                               file label, which carries the segment's name.
      * @param  int|null  $contactId  Set by the contact data export: the security log then says `contact-data` and this id, never the
      *                               file label.
+     * @param  int|null  $rows  The row count for the security log when `$ids` is not the list of the rows (the export of everything).
      */
-    protected static function queueExport(array $ids, ExportFormat $format, string $fileLabel, string $jobClass, ?string $downloadExtension = null, ?int $segmentId = null, ?int $contactId = null): void
+    protected static function queueExport(array $ids, ExportFormat $format, string $fileLabel, string $jobClass, ?string $downloadExtension = null, ?int $segmentId = null, ?int $contactId = null, ?int $rows = null): void
     {
         if ($ids === []) {
             Notification::make()->warning()->title('Nothing to export.')->send();
@@ -88,7 +89,7 @@ trait QueuesExports
                 default => $fileLabel,
             },
             'format' => $format->value,
-            'rows' => count($ids),
+            'rows' => $rows ?? count($ids),
             ...($segmentId === null ? [] : ['segment_id' => $segmentId]),
             ...($contactId === null ? [] : ['contact_id' => $contactId]),
         ]);

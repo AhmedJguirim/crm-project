@@ -2,8 +2,10 @@
 
 namespace App\Policies;
 
+use App\Enums\OrganizationRole;
 use App\Models\Organization;
 use App\Models\User;
+use App\Support\Tenancy\TenantContext;
 
 class OrganizationPolicy
 {
@@ -43,6 +45,16 @@ class OrganizationPolicy
     public function exportReports(User $user, Organization $organization): bool
     {
         return $organization->isAdminOrOwner($user);
+    }
+
+    /**
+     * Exporting everything in the organization as one archive: the owner only (FEAT-221).
+     */
+    public function export(User $user): bool
+    {
+        $id = app(TenantContext::class)->id();
+
+        return $id !== null && $user->roleIn($id) === OrganizationRole::Owner;
     }
 
     public function transferOwnership(User $user, Organization $organization): bool
