@@ -340,11 +340,11 @@ test('it consulting seeder has one user per role in the demo organization', func
 
     $organization = User::where('email', 'test@example.com')->firstOrFail()->personalOrganization();
 
-    expect($organization->members()->pluck('organization_user.role', 'email')->all())->toBe([
-        'test@example.com' => 'owner',
-        'admin@example.com' => 'admin',
-        'member@example.com' => 'member',
-        'viewer@example.com' => 'viewer',
+    expect($organization->members()->pluck('organization_user.role', 'email')->all())->toEqualCanonicalizing([
+        'test@example.com' => OrganizationRole::Owner->value,
+        'admin@example.com' => OrganizationRole::Admin->value,
+        'member@example.com' => OrganizationRole::Member->value,
+        'viewer@example.com' => OrganizationRole::Viewer->value,
     ]);
 
     $this->seed(ItConsultingSeeder::class);
