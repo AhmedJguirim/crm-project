@@ -13,6 +13,7 @@ use App\Models\Invoice;
 use App\Models\LostReason;
 use App\Models\Organization;
 use App\Models\PipelineStage;
+use App\Models\Quote;
 use App\Models\Segment;
 use App\Models\Tag;
 use App\Models\Task;
@@ -28,6 +29,7 @@ use App\Policies\EmailTemplatePolicy;
 use App\Policies\InvoicePolicy;
 use App\Policies\LostReasonPolicy;
 use App\Policies\PipelineStagePolicy;
+use App\Policies\QuotePolicy;
 use App\Policies\SegmentPolicy;
 use App\Policies\TagPolicy;
 use App\Policies\TaskPolicy;
@@ -58,6 +60,7 @@ function authorizationModels(): array
         'deal' => [Deal::class, false, DealPolicy::class],
         'task' => [Task::class, false, TaskPolicy::class],
         'invoice' => [Invoice::class, false, InvoicePolicy::class],
+        'quote' => [Quote::class, false, QuotePolicy::class],
         'activity' => [Activity::class, false, ActivityPolicy::class],
     ];
 }

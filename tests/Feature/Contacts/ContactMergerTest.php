@@ -21,6 +21,7 @@ use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\OutboundEmail;
 use App\Models\OutboundEmailCc;
+use App\Models\Quote;
 use App\Models\Segment;
 use App\Models\Tag;
 use App\Models\Task;
@@ -52,6 +53,7 @@ function mergeWorldState(Contact ...$contacts): array
         'deals' => Deal::withoutGlobalScopes()->orderBy('id')->pluck('contact_id', 'id')->all(),
         'tasks' => Task::withTrashed()->withoutGlobalScopes()->orderBy('id')->pluck('contact_id', 'id')->all(),
         'invoices' => Invoice::withoutGlobalScopes()->orderBy('id')->pluck('contact_id', 'id')->all(),
+        'quotes' => Quote::withoutGlobalScopes()->orderBy('id')->pluck('contact_id', 'id')->all(),
         'outbound_emails' => OutboundEmail::withoutGlobalScopes()->orderBy('id')->pluck('contact_id', 'id')->all(),
         'tag_links' => DB::table('contact_tag')->orderBy('contact_id')->orderBy('tag_id')->get()->map(fn (object $row): array => (array) $row)->all(),
         'company_links' => DB::table('company_contact')->orderBy('contact_id')->orderBy('company_id')->get()->map(fn (object $row): array => [$row->contact_id, $row->company_id])->all(),
@@ -108,6 +110,25 @@ beforeEach(function () {
 });
 
 describe('linked rows', function () {
+    it('moves the loser\'s quotes to the survivor and leaves other quotes alone', function () {
+        $moved = Quote::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->loser->id]);
+        $own = Quote::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->survivor->id]);
+        $bystander = Quote::factory()->create(['organization_id' => $this->org->id]);
+        $globex = Organization::factory()->create();
+        $foreign = Quote::factory()->create(['organization_id' => $globex->id]);
+        DB::table('quotes')->where('id', $foreign->id)->update(['contact_id' => $this->loser->id]);
+
+        ($this->merge)();
+
+        $contactIdOf = fn (Quote $quote): int => (int) DB::table('quotes')->where('id', $quote->id)->value('contact_id');
+
+        expect($contactIdOf($moved))->toBe($this->survivor->id)
+            ->and($contactIdOf($own))->toBe($this->survivor->id)
+            ->and($contactIdOf($bystander))->toBe($bystander->contact_id)
+            ->and($contactIdOf($foreign))->toBe($this->loser->id)
+            ->and(Contact::withTrashed()->find($this->loser->id)->merge_snapshot['moved']['quotes'])->toBe([$moved->id]);
+    });
+
     it('moves every linked row to the survivor', function () {
         $paid = Invoice::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->loser->id, 'status' => InvoiceStatus::Paid, 'amount' => '250.00']);
         $draft = Invoice::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->loser->id, 'status' => InvoiceStatus::Draft]);
@@ -328,6 +349,7 @@ describe('the loser', function () {
         $task = Task::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->loser->id]);
         $trashedTask = Task::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->loser->id, 'deleted_at' => now()]);
         $invoice = Invoice::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->loser->id]);
+        $quote = Quote::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->loser->id]);
 
         $result = ($this->merge)(['name' => MergeSide::Loser]);
 
@@ -369,6 +391,7 @@ describe('the loser', function () {
                     'deals' => [$deal->id],
                     'tasks' => collect([$task->id, $trashedTask->id])->sort()->values()->all(),
                     'invoices' => [$invoice->id],
+                    'quotes' => [$quote->id],
                     'outbound_emails' => [],
                     'outbound_email_ccs' => [],
                 ],

@@ -22,6 +22,7 @@ use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\Organization;
+use App\Models\Quote;
 use App\Models\Segment;
 use App\Models\User;
 use App\Services\Companies\CompanyMerger;
@@ -246,6 +247,7 @@ describe('linked rows', function () {
             'activities' => collect($activities)->map->getKey()->sort()->values()->all(),
             'deals' => collect($deals)->map->getKey()->sort()->values()->all(),
             'invoices' => [],
+            'quotes' => [],
         ]);
     });
 
@@ -403,6 +405,40 @@ describe('linked rows', function () {
 
         expect($foreign->fresh()->company_id)->toBe($this->loser->id)
             ->and(($this->trashedLoser)()->merge_snapshot['moved']['invoices'])->toBe([]);
+    });
+
+    it('moves the loser\'s quotes to the survivor and snapshots their ids', function () {
+        $other = Company::factory()->create(['organization_id' => $this->org->id]);
+        $moved = Quote::factory()->billedToCompany($this->loser)->create();
+        $withContact = Quote::factory()->billedToCompany($this->loser, true)->create();
+        $own = Quote::factory()->billedToCompany($this->survivor)->create();
+        $bystander = Quote::factory()->billedToCompany($other)->create();
+        $contactOnly = Quote::factory()->create(['organization_id' => $this->org->id]);
+        Queue::fake();
+
+        ($this->merge)();
+
+        $companyIdOf = fn (Quote $quote): ?int => DB::table('quotes')->where('id', $quote->id)->value('company_id');
+
+        expect($companyIdOf($moved))->toBe($this->survivor->id)
+            ->and($companyIdOf($withContact))->toBe($this->survivor->id)
+            ->and(DB::table('quotes')->where('id', $withContact->id)->value('contact_id'))->not->toBeNull()
+            ->and($companyIdOf($own))->toBe($this->survivor->id)
+            ->and($companyIdOf($bystander))->toBe($other->id)
+            ->and($companyIdOf($contactOnly))->toBeNull()
+            ->and(($this->trashedLoser)()->merge_snapshot['moved']['quotes'])->toBe(collect([$moved->id, $withContact->id])->sort()->values()->all());
+        Queue::assertNothingPushed();
+    });
+
+    it('never moves a quote of another organization that points at the loser', function () {
+        $globex = Organization::factory()->create();
+        $foreign = Quote::factory()->billedToCompany(Company::factory()->create(['organization_id' => $globex->id]))->create();
+        DB::table('quotes')->where('id', $foreign->id)->update(['company_id' => $this->loser->id]);
+
+        ($this->merge)();
+
+        expect(DB::table('quotes')->where('id', $foreign->id)->value('company_id'))->toBe($this->loser->id)
+            ->and(($this->trashedLoser)()->merge_snapshot['moved']['quotes'])->toBe([]);
     });
 
     it('moves updated_at with the bulk update', function () {
@@ -750,7 +786,7 @@ describe('the loser', function () {
                     'address' => ['street' => '1 Main St', 'city' => 'Paris', 'zip' => '75001', 'country' => 'France'],
                     'custom_field_values' => [],
                 ],
-                'moved' => ['activities' => [$activity->id], 'deals' => [$deal->id], 'invoices' => []],
+                'moved' => ['activities' => [$activity->id], 'deals' => [$deal->id], 'invoices' => [], 'quotes' => []],
                 'added_to_survivor' => ['contacts' => [$bob->id]],
                 'removed_address_ids' => [$this->lyonAddress->id],
             ]);

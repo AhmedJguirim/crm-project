@@ -14,6 +14,7 @@ use App\Models\Company;
 use App\Models\CompanyCustomField;
 use App\Models\Deal;
 use App\Models\Invoice;
+use App\Models\Quote;
 use App\Models\Segment;
 use App\Models\User;
 use App\Services\Segments\SegmentUsage;
@@ -25,7 +26,7 @@ use Illuminate\Support\Facades\Gate;
 /**
  * Merges a company (the loser) into another company of the same organization (the survivor).
  *
- * The loser's activities, deals and invoices are repointed to the survivor with one update per kind (which skips their
+ * The loser's activities, deals, invoices and quotes are repointed to the survivor with one update per kind (which skips their
  * observers; the merge queues the segment resync of the moved rows itself, per contact, or per affected segment above
  * `MAX_CONTACT_RESYNCS` contacts); its contacts are added to the survivor's. Each field takes the value of the side the
  * caller chose, or else the survivor's, or the loser's when the survivor's is blank. The address the survivor does not keep is
@@ -54,6 +55,7 @@ class CompanyMerger
         'contact_activities.company_id' => 'repoint',
         'deals.company_id' => 'repoint',
         'invoices.company_id' => 'repoint',
+        'quotes.company_id' => 'repoint',
     ];
 
     /**
@@ -283,8 +285,8 @@ class CompanyMerger
     }
 
     /**
-     * Moves the loser's activities, deals and invoices to the survivor with one update per kind, which skips the Activity,
-     * Deal and Invoice observers: their organization check is already met by the locked survivor, and nothing else on those saves
+     * Moves the loser's activities, deals, invoices and quotes to the survivor with one update per kind, which skips the
+     * Activity, Deal and Invoice observers: their organization check is already met by the locked survivor, and nothing else on those saves
      * matters when only `company_id` changes. The caller queues the segment resync of the moved rows.
      *
      * @return array<string, array<int, int>> The ids moved, by kind, in ascending order.
@@ -297,11 +299,13 @@ class CompanyMerger
         $deals = Deal::forOrganization($organizationId)->where('company_id', $loser->id)->orderBy('id')->toBase()->get(['id', 'contact_id']);
 
         $invoices = Invoice::forOrganization($organizationId)->where('company_id', $loser->id)->orderBy('id')->toBase()->pluck('id');
+        $quotes = Quote::forOrganization($organizationId)->where('company_id', $loser->id)->orderBy('id')->toBase()->pluck('id');
 
         Activity::forOrganization($organizationId)->where('company_id', $loser->id)->update(['company_id' => $survivor->id]);
         Deal::forOrganization($organizationId)->where('company_id', $loser->id)->update(['company_id' => $survivor->id]);
 
         Invoice::forOrganization($organizationId)->where('company_id', $loser->id)->update(['company_id' => $survivor->id]);
+        Quote::forOrganization($organizationId)->where('company_id', $loser->id)->update(['company_id' => $survivor->id]);
 
         $this->resyncMovedContacts($organizationId, [...$activities->pluck('contact_id')->all(), ...$deals->pluck('contact_id')->all()]);
 
@@ -309,6 +313,7 @@ class CompanyMerger
             'activities' => $activities->pluck('id')->map(fn (mixed $id): int => (int) $id)->all(),
             'deals' => $deals->pluck('id')->map(fn (mixed $id): int => (int) $id)->all(),
             'invoices' => $invoices->map(fn (mixed $id): int => (int) $id)->all(),
+            'quotes' => $quotes->map(fn (mixed $id): int => (int) $id)->all(),
         ];
     }
 

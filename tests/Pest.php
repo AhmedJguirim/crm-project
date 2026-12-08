@@ -9,6 +9,8 @@ use App\Models\InvoiceLine;
 use App\Models\InvoicePayment;
 use App\Models\Organization;
 use App\Models\PipelineStage;
+use App\Models\Quote;
+use App\Models\QuoteLine;
 use App\Models\Segment;
 use App\Models\Task;
 use App\Notifications\ConfirmNewEmailAddress;
@@ -220,11 +222,13 @@ function seedOrganizationRows(Organization $organization): array
     $invoice = Invoice::factory()->create(['organization_id' => $organization->id, 'contact_id' => $contact->id, 'deal_id' => $deal->id]);
     InvoicePayment::factory()->create(['invoice_id' => $invoice->id]);
     InvoiceLine::factory()->create(['invoice_id' => $invoice->id]);
+    $quote = Quote::factory()->create(['organization_id' => $organization->id, 'contact_id' => $contact->id]);
+    QuoteLine::factory()->create(['quote_id' => $quote->id]);
     Task::factory()->create(['organization_id' => $organization->id, 'contact_id' => $contact->id]);
     Activity::factory()->create(['organization_id' => $organization->id, 'contact_id' => $contact->id]);
     Segment::factory()->published()->create(['organization_id' => $organization->id]);
 
-    return ['contacts', 'companies', 'deals', 'invoices', 'invoice_payments', 'invoice_lines', 'tasks', 'contact_activities', 'segments', 'pipelines', 'pipeline_stages', 'organization_user'];
+    return ['contacts', 'companies', 'deals', 'invoices', 'invoice_payments', 'invoice_lines', 'quotes', 'quote_lines', 'tasks', 'contact_activities', 'segments', 'pipelines', 'pipeline_stages', 'organization_user'];
 }
 
 /**
