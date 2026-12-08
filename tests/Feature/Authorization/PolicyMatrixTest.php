@@ -185,6 +185,7 @@ describe('policies', function () {
             ->and(Gate::forUser($user)->allows('exportReports', $this->acme))->toBe($allowed)
             ->and(Gate::forUser($user)->allows('merge', authorizationRecord(Contact::class, $this->acme)))->toBe($allowed)
             ->and(Gate::forUser($user)->allows('mergeAny', Contact::class))->toBe($allowed)
+            ->and(Gate::forUser($user)->allows('erase', authorizationRecord(Contact::class, $this->acme)))->toBe($allowed)
             ->and(Gate::forUser($user)->allows('merge', authorizationRecord(Company::class, $this->acme)))->toBe($allowed)
             ->and(Gate::forUser($user)->allows('mergeAny', Company::class))->toBe($allowed);
     })->with([
@@ -193,6 +194,23 @@ describe('policies', function () {
         'admin' => [OrganizationRole::Admin, true],
         'owner' => [OrganizationRole::Owner, true],
     ]);
+
+    it('refuses to erase, edit or restore an erased contact, and to erase a merged one, for every role', function (OrganizationRole $role) {
+        $user = ($this->userWith)($role);
+        $erased = Contact::factory()->erased()->create(['organization_id' => $this->acme->id]);
+        $merged = Contact::factory()->mergedInto(authorizationRecord(Contact::class, $this->acme))->create();
+
+        expect(Gate::forUser($user)->allows('erase', $erased))->toBeFalse()
+            ->and(Gate::forUser($user)->allows('update', $erased))->toBeFalse()
+            ->and(Gate::forUser($user)->allows('restore', $erased))->toBeFalse()
+            ->and(Gate::forUser($user)->allows('erase', $merged))->toBeFalse();
+    })->with(OrganizationRole::cases());
+
+    it('refuses to erase a contact to a member of another organization', function () {
+        $stranger = ($this->userWith)(OrganizationRole::Owner, Organization::factory()->create());
+
+        expect(Gate::forUser($stranger)->allows('erase', authorizationRecord(Contact::class, $this->acme)))->toBeFalse();
+    });
 
     it('refuses to merge contacts to a member of another organization', function () {
         $stranger = ($this->userWith)(OrganizationRole::Owner, Organization::factory()->create());

@@ -8,10 +8,12 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * See TenantModelPolicy for what each role can do. Importing, exporting and merging contacts is for admins and the owner.
  * A merged contact can never be edited or restored: the merge is the audit trail, there is no unmerge, and its page is read-only (FEAT-156).
+ * Erasing a contact's personal data is for admins and the owner; it is refused on a merged contact (its survivor is the one to erase) and on one already
+ * erased, and an erased contact can never be edited or restored (FEAT-217).
  */
 class ContactPolicy extends TenantModelPolicy
 {
-    protected array $manageAbilities = ['delete', 'restore', 'deleteAny', 'restoreAny', 'import', 'export', 'merge', 'mergeAny'];
+    protected array $manageAbilities = ['delete', 'restore', 'deleteAny', 'restoreAny', 'import', 'export', 'merge', 'mergeAny', 'erase'];
 
     public function import(User $user): bool
     {
@@ -33,9 +35,18 @@ class ContactPolicy extends TenantModelPolicy
         return $this->can($user, 'merge', $record);
     }
 
+    public function erase(User $user, Model $record): bool
+    {
+        if ($record->getAttribute('merged_into_id') !== null || $record->getAttribute('erased_at') !== null) {
+            return false;
+        }
+
+        return $this->can($user, 'erase', $record);
+    }
+
     public function update(User $user, Model $record): bool
     {
-        if ($record->getAttribute('merged_into_id') !== null) {
+        if ($record->getAttribute('merged_into_id') !== null || $record->getAttribute('erased_at') !== null) {
             return false;
         }
 
@@ -44,7 +55,7 @@ class ContactPolicy extends TenantModelPolicy
 
     public function restore(User $user, Model $record): bool
     {
-        if ($record->getAttribute('merged_into_id') !== null) {
+        if ($record->getAttribute('merged_into_id') !== null || $record->getAttribute('erased_at') !== null) {
             return false;
         }
 

@@ -18,7 +18,7 @@ use LogicException;
 class InvoiceObserver
 {
     /**
-     * Keeps status, amount paid and paid date consistent on every save: a Paid invoice is fully paid, Paid and Partial invoices carry a paid date (today in the organization timezone when empty), any other status has none. It applies the exchange rate rules and, when the invoice leaves Draft, copies the billed company's address onto it.
+     * Keeps status, amount paid and paid date consistent on every save: a Paid invoice is fully paid, Paid and Partial invoices carry a paid date (today in the organization timezone when empty), any other status has none. It applies the exchange rate rules and, when the invoice leaves Draft, copies the billed company's address onto it. When the contact of an existing invoice changes, the copy of the previous contact's name, email and phone (made when that contact's data was erased) is cleared: it belongs to the contact it was taken from.
      *
      * @throws LogicException When the currency or rate of an issued invoice changes, or a foreign-currency invoice is issued without a rate.
      * @throws ModelNotFoundException When the company belongs to another organization.
@@ -28,6 +28,7 @@ class InvoiceObserver
         $this->resolveOrganization($invoice);
         $this->ensureCompanyOfOrganization($invoice);
         $this->snapshotBillingAddress($invoice);
+        $this->clearBillingContactOnContactChange($invoice);
         $this->applyExchangeRateRules($invoice);
 
         $invoice->amount_paid ??= 0;
@@ -45,6 +46,17 @@ class InvoiceObserver
         }
 
         $invoice->paid_at = null;
+    }
+
+    private function clearBillingContactOnContactChange(Invoice $invoice): void
+    {
+        if (! $invoice->exists || ! $invoice->isDirty('contact_id')) {
+            return;
+        }
+
+        $invoice->billing_contact_name = null;
+        $invoice->billing_contact_email = null;
+        $invoice->billing_contact_phone = null;
     }
 
     /**

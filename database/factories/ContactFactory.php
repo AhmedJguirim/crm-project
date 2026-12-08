@@ -62,4 +62,15 @@ class ContactFactory extends Factory
             'deleted_at' => now(),
         ]);
     }
+
+    public function erased(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'name' => 'Erased contact',
+            'email' => null,
+            'phone' => null,
+            'erased_at' => now(),
+            'deleted_at' => now(),
+        ]);
+    }
 }

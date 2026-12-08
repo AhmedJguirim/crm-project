@@ -1,0 +1,377 @@
+<?php
+
+use App\Data\Segments\SegmentConditionData;
+use App\Data\Segments\SegmentRuleData;
+use App\Enums\ContactStatus;
+use App\Enums\InvoiceStatus;
+use App\Enums\LeadSource;
+use App\Enums\OrganizationRole;
+use App\Enums\OutboundEmailKind;
+use App\Enums\SegmentConditionType;
+use App\Enums\SegmentOperator;
+use App\Filament\Resources\Contacts\ContactResource;
+use App\Filament\Resources\Contacts\Pages\ListContacts;
+use App\Filament\Resources\Contacts\Pages\ViewContact;
+use App\Filament\Resources\Invoices\Pages\EditInvoice;
+use App\Jobs\ResyncContactSegments;
+use App\Models\Activity;
+use App\Models\Company;
+use App\Models\Contact;
+use App\Models\Deal;
+use App\Models\Invoice;
+use App\Models\Organization;
+use App\Models\OutboundEmail;
+use App\Models\OutboundEmailCc;
+use App\Models\Segment;
+use App\Models\Tag;
+use App\Models\Task;
+use App\Models\User;
+use App\Services\Contacts\ContactEraser;
+use App\Services\Contacts\ContactMerger;
+use Filament\Actions\EditAction;
+use Filament\Actions\RestoreBulkAction;
+use Filament\Actions\Testing\TestAction;
+use Filament\Facades\Filament;
+use Filament\Notifications\Livewire\Notifications;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
+
+/**
+ * FEAT-217: erase a contact's personal data from its page.
+ */
+function erasureBillToHtml(Invoice $invoice): string
+{
+    $organization = $invoice->organization()->first();
+
+    return view('pdf.invoice', [
+        'invoice' => $invoice->load(['contact', 'company', 'deal.pipelineStage', 'organization']),
+        'organization' => $organization,
+        'logoDataUri' => null,
+    ])->render();
+}
+
+beforeEach(function () {
+    $this->olga = User::factory()->onboardingCompleted()->create(['name' => 'Olga Owner']);
+    $this->acme = Organization::factory()->timezone('UTC')->create(['name' => 'Acme', 'created_by' => $this->olga->id]);
+    $this->acme->members()->attach($this->olga->id, ['role' => OrganizationRole::Owner->value]);
+
+    $this->userWith = function (OrganizationRole $role, string $name): User {
+        $user = User::factory()->onboardingCompleted()->create(['name' => $name]);
+        $this->acme->members()->attach($user->id, ['role' => $role->value]);
+
+        return $user;
+    };
+    $this->ann = ($this->userWith)(OrganizationRole::Admin, 'Ann Admin');
+    $this->bob = ($this->userWith)(OrganizationRole::Member, 'Bob Member');
+    $this->vera = ($this->userWith)(OrganizationRole::Viewer, 'Vera Viewer');
+
+    $this->actingAs($this->olga);
+    Filament::setTenant($this->acme);
+
+    $this->ada = Contact::factory()->create([
+        'organization_id' => $this->acme->id,
+        'name' => 'Ada Lovelace',
+        'email' => 'ada@example.test',
+        'phone' => '+33 6 12 34 56 78',
+        'status' => ContactStatus::Lead,
+        'lead_source' => LeadSource::Website,
+        'custom_field_values' => ['nickname' => 'Countess'],
+    ]);
+    $this->tag = Tag::factory()->for($this->acme)->create(['name' => 'VIP']);
+    $this->company = Company::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Analytical Engines']);
+    $this->ada->tags()->attach($this->tag);
+    $this->ada->companies()->attach($this->company);
+    $this->deal = Deal::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->ada->id, 'title' => 'Engine for Ada Lovelace', 'value' => 5000.00]);
+    $this->activity = Activity::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->ada->id, 'subject' => 'Call with Ada Lovelace', 'notes' => 'Ada prefers mornings']);
+    $this->task = Task::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->ada->id, 'title' => 'Send Ada the proposal', 'notes' => 'ada@example.test']);
+    $this->sent = Invoice::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->ada->id, 'amount' => 1200, 'status' => InvoiceStatus::Sent]);
+    $this->draft = Invoice::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->ada->id, 'amount' => 300, 'status' => InvoiceStatus::Draft]);
+
+    $this->zoe = Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Zoe Other', 'email' => 'zoe@example.test']);
+    $this->adaMail = OutboundEmail::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->ada->id, 'kind' => OutboundEmailKind::Contact, 'recipient_email' => 'ada@example.test']);
+    $this->zoeMail = OutboundEmail::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->zoe->id, 'kind' => OutboundEmailKind::Contact, 'recipient_email' => 'zoe@example.test']);
+    $this->adaCc = OutboundEmailCc::factory()->create(['organization_id' => $this->acme->id, 'outbound_email_id' => $this->zoeMail->id, 'contact_id' => $this->ada->id, 'recipient_email' => 'ada@example.test']);
+
+    $this->segment = Segment::factory()->for($this->acme)->published()->withRules([
+        new SegmentRuleData('rule-1', 'VIP', [
+            SegmentConditionData::make(SegmentConditionType::Tags, null, SegmentOperator::HasAnyOf, ['values' => [$this->tag->id]]),
+        ]),
+    ])->create();
+    $this->segment->contacts()->attach($this->ada);
+
+    $this->globex = Organization::factory()->create(['name' => 'Globex']);
+    $this->globexAda = Contact::factory()->create(['organization_id' => $this->globex->id, 'name' => 'Ada Lovelace', 'email' => 'ada@example.test']);
+    $this->globexActivity = Activity::factory()->create(['organization_id' => $this->globex->id, 'contact_id' => $this->globexAda->id, 'subject' => 'Call with Ada Lovelace']);
+
+    $this->erase = function (User $user, Contact $contact, string $name = 'Ada Lovelace') {
+        $this->actingAs($user);
+
+        return Livewire::test(ViewContact::class, ['record' => $contact->id])->callAction('erase', ['confirmation' => $name]);
+    };
+});
+
+it('erases the contact for the owner and an admin', function (string $who) {
+    $log = fakeSecurityLog();
+
+    ($this->erase)($this->{$who}, $this->ada, ' ada lovelace ')->assertHasNoActionErrors()->assertRedirect(ContactResource::getUrl('view', ['record' => $this->ada->id]));
+
+    $ada = Contact::withTrashed()->forOrganization($this->acme->id)->findOrFail($this->ada->id);
+
+    expect($ada->name)->toBe("Erased contact #{$this->ada->id}")
+        ->and($ada->email)->toBeNull()
+        ->and($ada->phone)->toBeNull()
+        ->and($ada->status)->toBeNull()
+        ->and($ada->lead_source)->toBeNull()
+        ->and($ada->custom_field_values)->toBe([])
+        ->and($ada->merge_snapshot)->toBeNull()
+        ->and($ada->erased_by_id)->toBe($this->{$who}->id)
+        ->and($ada->erased_at)->not->toBeNull()
+        ->and($ada->trashed())->toBeTrue()
+        ->and($ada->owner_id)->toBe($this->ada->owner_id)
+        ->and($ada->tags()->count())->toBe(0)
+        ->and($ada->companies()->count())->toBe(0)
+        ->and($this->activity->fresh()->subject)->toBeNull()
+        ->and($this->activity->fresh()->notes)->toBeNull()
+        ->and($this->activity->fresh()->contact_id)->toBe($this->ada->id)
+        ->and($this->task->fresh()->title)->toBe('Task of an erased contact')
+        ->and($this->task->fresh()->notes)->toBeNull()
+        ->and($this->deal->fresh()->title)->toBe('Engine for Ada Lovelace')
+        ->and($this->deal->fresh()->value)->toBe('5000.00')
+        ->and(OutboundEmail::withoutGlobalScopes()->whereKey($this->adaMail->id)->exists())->toBeFalse()
+        ->and(OutboundEmailCc::withoutGlobalScopes()->whereKey($this->adaCc->id)->exists())->toBeFalse()
+        ->and(OutboundEmail::withoutGlobalScopes()->whereKey($this->zoeMail->id)->exists())->toBeTrue()
+        ->and($this->segment->contacts()->whereKey($this->ada->id)->exists())->toBeFalse()
+        ->and($this->globexAda->fresh()->email)->toBe('ada@example.test')
+        ->and($this->globexAda->fresh()->name)->toBe('Ada Lovelace')
+        ->and($this->globexActivity->fresh()->subject)->toBe('Call with Ada Lovelace');
+
+    $notification = new Notifications;
+    $notification->mount();
+
+    expect($notification->notifications->last()->getTitle())->toBe('Contact erased')
+        ->and($notification->notifications->last()->getBody())->toBe("The personal data of contact #{$this->ada->id} was erased.");
+})->with(['owner' => 'olga', 'admin' => 'ann']);
+
+it('leaves none of the name, email, phone or custom value in any row of the contact', function () {
+    ($this->erase)($this->olga, $this->ada)->assertHasNoActionErrors();
+
+    $ids = [$this->ada->id];
+    $dump = json_encode([
+        DB::table('contacts')->whereIn('id', $ids)->get(),
+        DB::table('contact_activities')->whereIn('contact_id', $ids)->get(),
+        DB::table('tasks')->whereIn('contact_id', $ids)->get(),
+        DB::table('contact_tag')->whereIn('contact_id', $ids)->get(),
+        DB::table('company_contact')->whereIn('contact_id', $ids)->get(),
+        DB::table('outbound_emails')->whereIn('contact_id', $ids)->get(),
+        DB::table('outbound_email_ccs')->whereIn('contact_id', $ids)->get(),
+    ]);
+
+    expect($dump)->not->toContain('Lovelace')->not->toContain('ada@example.test')->not->toContain('12 34 56 78')->not->toContain('Countess')
+        ->and(DB::table('outbound_emails')->where('recipient_email', 'ada@example.test')->count())->toBe(0)
+        ->and(DB::table('outbound_email_ccs')->where('recipient_email', 'ada@example.test')->count())->toBe(0);
+});
+
+it('keeps the original bill-to on the issued invoice and not on the draft', function () {
+    ($this->erase)($this->olga, $this->ada)->assertHasNoActionErrors();
+
+    $sent = Invoice::withoutGlobalScopes()->find($this->sent->id);
+    $draft = Invoice::withoutGlobalScopes()->find($this->draft->id);
+
+    $html = erasureBillToHtml($sent);
+
+    expect($sent->billing_contact_name)->toBe('Ada Lovelace')
+        ->and($sent->billing_contact_email)->toBe('ada@example.test')
+        ->and($sent->billing_contact_phone)->toBe('+33 6 12 34 56 78')
+        ->and($sent->amount)->toBe('1200.00')
+        ->and($html)->toContain('Ada Lovelace')->toContain('ada@example.test')
+        ->and($sent->contactLabel())->toBe('Ada Lovelace (deleted)')
+        ->and($draft->billing_contact_name)->toBeNull()
+        ->and($draft->contactLabel())->toBe("Erased contact #{$this->ada->id} (deleted)")
+        ->and(erasureBillToHtml($draft))->toContain("Erased contact #{$this->ada->id}")->not->toContain('ada@example.test');
+});
+
+it('never overwrites a copy already on the invoice', function () {
+    Invoice::withoutGlobalScopes()->whereKey($this->sent->id)->update(['billing_contact_name' => 'Kept Name']);
+
+    ($this->erase)($this->olga, $this->ada)->assertHasNoActionErrors();
+
+    expect(Invoice::withoutGlobalScopes()->find($this->sent->id)->billing_contact_name)->toBe('Kept Name');
+});
+
+it('shows the live contact on an invoice with no copy', function () {
+    $invoice = Invoice::withoutGlobalScopes()->find($this->sent->id);
+
+    expect($invoice->billToContact())->toBe(['name' => 'Ada Lovelace', 'email' => 'ada@example.test', 'phone' => '+33 6 12 34 56 78'])
+        ->and($invoice->contactLabel())->toBe('Ada Lovelace');
+
+    $invoice->contact_id = null;
+
+    expect($invoice->unsetRelation('contact')->billToContact())->toBeNull();
+});
+
+it('erases a merge survivor together with the contacts merged into it, down a chain', function () {
+    $log = fakeSecurityLog();
+    $adaL = Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Ada L.', 'email' => 'ada.l@example.test', 'phone' => '+33 6 99 99 99 99']);
+    $aLovelace = Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'A. Lovelace', 'email' => 'a.lovelace@example.test']);
+    $merger = app(ContactMerger::class);
+    $merger->merge($adaL, $aLovelace, [], $this->olga);
+    $merger->merge($this->ada, $adaL, [], $this->olga);
+
+    expect(json_encode(Contact::withTrashed()->find($aLovelace->id)->merge_snapshot))->toContain('a.lovelace@example.test')
+        ->and(json_encode(Contact::withTrashed()->find($adaL->id)->merge_snapshot))->toContain('+33 6 99 99 99 99');
+
+    ($this->erase)($this->olga, $this->ada)->assertHasNoActionErrors();
+
+    $rows = Contact::withTrashed()->forOrganization($this->acme->id)->whereKey([$this->ada->id, $adaL->id, $aLovelace->id])->get();
+
+    expect($rows)->toHaveCount(3);
+
+    foreach ($rows as $row) {
+        expect($row->name)->toBe("Erased contact #{$row->id}")
+            ->and($row->email)->toBeNull()
+            ->and($row->phone)->toBeNull()
+            ->and($row->merge_snapshot)->toBeNull()
+            ->and($row->erased_at)->not->toBeNull()
+            ->and($row->trashed())->toBeTrue();
+    }
+
+    expect(Contact::withTrashed()->find($adaL->id)->merged_into_id)->toBe($this->ada->id)
+        ->and(Contact::withTrashed()->find($aLovelace->id)->merged_into_id)->toBe($adaL->id)
+        ->and(json_encode(DB::table('contacts')->whereIn('id', $rows->modelKeys())->get()))->not->toContain('99 99 99')->not->toContain('a.lovelace');
+
+    $entries = collect(securityLogEntries($log))->where('event', 'contact.erased');
+
+    expect($entries)->toHaveCount(1)
+        ->and($entries->first()['context']['merged_contacts_erased'])->toBe(2);
+});
+
+it('names what is kept in the modal and the contact name to type', function () {
+    $this->actingAs($this->olga);
+    $other = Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Ada B.']);
+    $merged = Contact::factory()->mergedInto($this->ada)->create(['name' => 'Ada M.']);
+
+    Livewire::test(ViewContact::class, ['record' => $this->ada->id])
+        ->mountAction('erase')
+        ->assertActionMounted('erase')
+        ->assertMountedActionModalSee([
+            '1 issued invoice is kept for your accounting records and still shows the original name, email and phone.',
+            '1 contact merged into this one is erased too.',
+            "This replaces the name with \"Erased contact #{$this->ada->id}\"",
+            "To confirm, type the contact's name: Ada Lovelace",
+        ]);
+
+    Livewire::test(ViewContact::class, ['record' => $other->id])
+        ->mountAction('erase')
+        ->assertMountedActionModalDontSee(['issued invoice', 'merged into this one']);
+});
+
+it('erases an archived contact and keeps it in the trash', function () {
+    $this->ada->delete();
+
+    ($this->erase)($this->olga, $this->ada)->assertHasNoActionErrors();
+
+    $ada = Contact::withTrashed()->find($this->ada->id);
+
+    expect($ada->name)->toBe("Erased contact #{$this->ada->id}")
+        ->and($ada->trashed())->toBeTrue()
+        ->and($ada->erased_at)->not->toBeNull();
+});
+
+it('makes the erased record read-only', function () {
+    ($this->erase)($this->olga, $this->ada)->assertHasNoActionErrors();
+
+    $this->actingAs($this->olga);
+
+    Livewire::test(ViewContact::class, ['record' => $this->ada->id])
+        ->assertSee('This contact\'s personal data was erased. This record is read-only.')
+        ->assertActionHidden(EditAction::class)
+        ->assertActionHidden('quickTask')
+        ->assertActionHidden('logActivity')
+        ->assertActionHidden('sendEmail')
+        ->assertActionHidden('erase');
+
+    $this->get(ContactResource::getUrl('edit', ['record' => $this->ada->id]))->assertForbidden();
+
+    $erased = Contact::withTrashed()->find($this->ada->id);
+
+    expect($this->olga->can('restore', $erased))->toBeFalse()
+        ->and($this->olga->can('update', $erased))->toBeFalse();
+
+    Livewire::test(ListContacts::class)
+        ->filterTable('trashed', true)
+        ->selectTableRecords([$this->ada->id])
+        ->callAction(TestAction::make(RestoreBulkAction::class)->table()->bulk());
+
+    expect(Contact::withTrashed()->find($this->ada->id)->trashed())->toBeTrue();
+});
+
+it('logs who erased which contact id and nothing else', function () {
+    $log = fakeSecurityLog();
+
+    ($this->erase)($this->ann, $this->ada)->assertHasNoActionErrors();
+
+    $entries = collect(securityLogEntries($log))->where('event', 'contact.erased');
+
+    expect($entries)->toHaveCount(1)
+        ->and($entries->first()['context']['contact_id'])->toBe($this->ada->id)
+        ->and($entries->first()['context']['merged_contacts_erased'])->toBe(0)
+        ->and($entries->first()['context']['invoices_kept'])->toBe(1)
+        ->and($entries->first()['context']['user_id'])->toBe($this->ann->id)
+        ->and(json_encode($entries->all()))->not->toContain('Lovelace')->not->toContain('ada@example.test');
+});
+
+it('queues one segment resync per erased contact', function () {
+    $adaL = Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Ada L.', 'email' => 'ada.l@example.test']);
+    app(ContactMerger::class)->merge($this->ada, $adaL, [], $this->olga);
+
+    Queue::fake();
+
+    expect(app(ContactEraser::class)->erase($this->ada, $this->olga))->toBeTrue();
+
+    Queue::assertPushed(ResyncContactSegments::class, fn (ResyncContactSegments $job): bool => $job->contactId === $this->ada->id);
+    Queue::assertPushed(ResyncContactSegments::class, fn (ResyncContactSegments $job): bool => $job->contactId === $adaL->id);
+});
+
+it('clears the copy of the erased contact when the issued invoice is moved to another contact', function () {
+    $bob = Contact::factory()->create(['organization_id' => $this->acme->id, 'name' => 'Bob Builder', 'email' => 'bob@example.test']);
+
+    ($this->erase)($this->olga, $this->ada)->assertHasNoActionErrors();
+
+    Livewire::test(EditInvoice::class, ['record' => $this->sent->id])
+        ->fillForm(['contact_id' => $bob->id])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $invoice = Invoice::withoutGlobalScopes()->find($this->sent->id);
+    $html = erasureBillToHtml($invoice);
+
+    expect($invoice->contact_id)->toBe($bob->id)
+        ->and($invoice->billing_contact_name)->toBeNull()
+        ->and($invoice->billing_contact_email)->toBeNull()
+        ->and($invoice->billing_contact_phone)->toBeNull()
+        ->and($invoice->contactLabel())->toBe('Bob Builder')
+        ->and($html)->toContain('Bob Builder')->toContain('bob@example.test')->not->toContain('Ada Lovelace')->not->toContain('ada@example.test');
+});
+
+it('keeps the copy when the issued invoice is saved without changing its contact', function () {
+    ($this->erase)($this->olga, $this->ada)->assertHasNoActionErrors();
+
+    Livewire::test(EditInvoice::class, ['record' => $this->sent->id])
+        ->fillForm(['notes' => 'Thanks'])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $invoice = Invoice::withoutGlobalScopes()->find($this->sent->id);
+
+    expect($invoice->notes)->toBe('Thanks')
+        ->and($invoice->billing_contact_name)->toBe('Ada Lovelace')
+        ->and($invoice->billing_contact_email)->toBe('ada@example.test')
+        ->and($invoice->billing_contact_phone)->toBe('+33 6 12 34 56 78');
+
+    $invoice->amount_paid = 100;
+    $invoice->status = InvoiceStatus::Partial;
+    $invoice->save();
+
+    expect(Invoice::withoutGlobalScopes()->find($this->sent->id)->billing_contact_name)->toBe('Ada Lovelace');
+});

@@ -55,6 +55,7 @@ class Contact extends Model
             'status' => ContactStatus::class,
             'lead_source' => LeadSource::class,
             'merged_at' => 'datetime',
+            'erased_at' => 'datetime',
             'merge_snapshot' => 'array',
         ];
     }
@@ -62,6 +63,21 @@ class Contact extends Model
     public function isMerged(): bool
     {
         return $this->merged_into_id !== null;
+    }
+
+    public function isErased(): bool
+    {
+        return $this->erased_at !== null;
+    }
+
+    /**
+     * The user who erased this contact's personal data (null when it was not erased or that user was deleted).
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function erasedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'erased_by_id');
     }
 
     /**

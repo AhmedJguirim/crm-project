@@ -131,6 +131,7 @@ class Invoice extends Model
 
     /**
      * The contact's name for screens, followed by " (deleted)" when the contact was deleted (null without a contact).
+     * A name copied when the contact's personal data was erased is shown instead of the contact's current one.
      */
     public function contactLabel(): ?string
     {
@@ -140,7 +141,32 @@ class Invoice extends Model
             return null;
         }
 
-        return $contact->name.($contact->trashed() ? ' (deleted)' : '');
+        return ($this->billing_contact_name ?? $contact->name).($contact->trashed() ? ' (deleted)' : '');
+    }
+
+    /**
+     * Who the invoice is addressed to: the name, email and phone copied onto the invoice when the contact's personal data
+     * was erased, else the contact's current ones (null without a contact).
+     *
+     * @return array{name: string, email: ?string, phone: ?string}|null
+     */
+    public function billToContact(): ?array
+    {
+        if ($this->billing_contact_name !== null) {
+            return [
+                'name' => $this->billing_contact_name,
+                'email' => $this->billing_contact_email,
+                'phone' => $this->billing_contact_phone,
+            ];
+        }
+
+        $contact = $this->contact;
+
+        if ($contact === null) {
+            return null;
+        }
+
+        return ['name' => $contact->name, 'email' => $contact->email, 'phone' => $contact->phone];
     }
 
     /**

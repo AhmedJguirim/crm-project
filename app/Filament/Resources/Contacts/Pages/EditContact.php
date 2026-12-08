@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Contacts\Pages;
 
+use App\Filament\Actions\EraseContactAction;
 use App\Filament\Actions\MergeContactsAction;
 use App\Filament\Resources\Contacts\ContactResource;
 use App\Filament\Support\Concerns\KeepsMergedRecordsReadOnly;
@@ -41,6 +42,7 @@ class EditContact extends EditRecord
                 ->modalDescription('Are you sure you want to delete this contact? You can restore it later.')
                 ->modalSubmitActionLabel('Delete'),
             RestoreAction::make(),
+            EraseContactAction::make(),
         ];
     }
 

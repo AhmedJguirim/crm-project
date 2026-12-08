@@ -73,7 +73,7 @@ class QuickTaskAction
             ->modalHeading('Quick Task')
             ->modalSubmitActionLabel('Create Task')
             ->authorize(AbilityCheck::for('create', Task::class))
-            ->visible(fn (Contact $record): bool => ! $record->isMerged())
+            ->visible(fn (Contact $record): bool => ! $record->isMerged() && ! $record->isErased())
             ->fillForm(fn (Contact $record): array => [
                 ...self::defaultFormData(),
                 'contact_id' => $record->getKey(),

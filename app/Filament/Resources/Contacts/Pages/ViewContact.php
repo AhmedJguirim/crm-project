@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Contacts\Pages;
 
+use App\Filament\Actions\EraseContactAction;
 use App\Filament\Actions\LogActivityAction;
 use App\Filament\Actions\MergeContactsAction;
 use App\Filament\Actions\QuickTaskAction;
@@ -40,6 +41,10 @@ class ViewContact extends Page
     {
         $contact = $this->getRecord();
 
+        if ($contact->isErased()) {
+            return 'This contact\'s personal data was erased. This record is read-only.';
+        }
+
         if (! $contact->isMerged()) {
             return parent::getSubheading();
         }
@@ -71,7 +76,7 @@ class ViewContact extends Page
                 ->record($this->getRecord()),
 
             QuickTaskAction::makeForContact($this->getRecord())
-                ->visible(! $this->getRecord()->isMerged()),
+                ->visible(! $this->getRecord()->isMerged() && ! $this->getRecord()->isErased()),
 
             SendContactEmailAction::forContact()
                 ->record($this->getRecord()),
@@ -105,6 +110,9 @@ class ViewContact extends Page
                 }),
 
             EditAction::make()
+                ->record($this->getRecord()),
+
+            EraseContactAction::make()
                 ->record($this->getRecord()),
         ];
     }
