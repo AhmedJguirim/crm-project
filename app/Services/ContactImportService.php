@@ -542,7 +542,8 @@ class ContactImportService
 
     /**
      * The error of an email-less row whose `id` cell names an existing contact of the organization (a re-import of an
-     * export; a merged one names its survivor), or null when the cell is blank, not digits only or names no contact of the organization.
+     * export; an erased one can't be restored, a merged one names its survivor), or null when the cell is blank, not
+     * digits only or names no contact of the organization.
      *
      * @param  array<string, string>  $row
      */
@@ -561,6 +562,10 @@ class ContactImportService
 
         if ($contact === null) {
             return null;
+        }
+
+        if ($contact->isErased()) {
+            return $this->erasedContactError($id);
         }
 
         if ($contact->isMerged()) {
@@ -632,6 +637,18 @@ class ContactImportService
     }
 
     /**
+     * The error of a row whose `id` cell names an erased contact: its personal data is gone and it can never be restored
+     * or updated again. Checked before the merged check (an erased contact's merge survivor is erased too).
+     */
+    private function erasedContactError(string $id): string
+    {
+        return "The contact with id {$id} was erased and can't be restored or updated.";
+    }
+
+    /**
+     * Updates the contact named by the `id` cell, or fails the row when the id is invalid, unknown, erased, merged or
+     * deleted.
+     *
      * @param  array<string, string>  $row
      * @param  array<string, CustomField>  $customFieldsByName
      * @return array{success: bool, error: ?string}
@@ -649,6 +666,10 @@ class ContactImportService
 
         if ($contact === null) {
             return $this->failure("No contact with id {$id}.");
+        }
+
+        if ($contact->isErased()) {
+            return $this->failure($this->erasedContactError($id));
         }
 
         if ($contact->isMerged()) {

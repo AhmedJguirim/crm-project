@@ -13,6 +13,8 @@ use App\Models\Organization;
 use App\Models\Segment;
 use App\Models\Tag;
 use App\Models\User;
+use App\Services\Contacts\ContactEraser;
+use App\Services\Contacts\ContactMerger;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -639,4 +641,69 @@ describe('merged contacts and companies', function () {
         expect($notification->data['body'])->toContain('was merged into &lt;img src=x onerror=alert(1)&gt; (id')
             ->and($notification->data['body'])->not->toContain('<img');
     });
+});
+
+describe('erased contacts', function () {
+    beforeEach(function () {
+        $this->ada = Contact::factory()->erased()->create(['organization_id' => $this->org->id]);
+        $this->adaBefore = ($this->fresh)($this->ada)->only(['name', 'email', 'phone', 'erased_at', 'deleted_at']);
+    });
+
+    it('says an erased contact was erased, in every mode that reads the id', function (ImportMode $mode, string $email) {
+        $before = ($this->count)();
+
+        $notification = ($this->importFile)("id,name,email\n{$this->ada->id},Ada Lovelace,{$email}\n", $mode);
+
+        expect($notification->data['body'])->toContain("Row 1: The contact with id {$this->ada->id} was erased and can't be restored or updated.")
+            ->and($notification->data['body'])->not->toContain('Restore it from the trash')
+            ->and(($this->fresh)($this->ada)->only(['name', 'email', 'phone', 'erased_at', 'deleted_at']))->toEqual($this->adaBefore)
+            ->and(($this->fresh)($this->ada)->trashed())->toBeTrue()
+            ->and(($this->count)())->toBe($before)
+            ->and(Contact::withTrashed()->withoutGlobalScope('organization')->where('email', 'ada@example.test')->exists())->toBeFalse();
+    })->with([
+        'create only' => [ImportMode::CreateOnly, ''],
+        'update only' => [ImportMode::UpdateOnly, ''],
+        'create and update' => [ImportMode::CreateAndUpdate, ''],
+        'update only, with an email cell' => [ImportMode::UpdateOnly, 'ada@example.test'],
+        'create and update, with an email cell' => [ImportMode::CreateAndUpdate, 'ada@example.test'],
+    ]);
+
+    it('says erased, not merged, for a contact merged into another and erased with it', function (ImportMode $mode) {
+        $bea = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Bea', 'email' => 'bea@example.test']);
+        $cid = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Cid', 'email' => 'cid@example.test']);
+        app(ContactMerger::class)->merge($bea, $cid, [], $this->user);
+        expect(app(ContactEraser::class)->erase($bea, $this->user))->toBeTrue()
+            ->and(($this->fresh)($cid)->isErased())->toBeTrue()
+            ->and(($this->fresh)($cid)->isMerged())->toBeTrue();
+
+        $notification = ($this->importFile)("id,name\n{$cid->id},Cid\n", $mode);
+
+        expect($notification->data['body'])->toContain("Row 1: The contact with id {$cid->id} was erased and can't be restored or updated.")
+            ->and($notification->data['body'])->not->toContain('was merged into');
+    })->with([ImportMode::CreateOnly, ImportMode::UpdateOnly, ImportMode::CreateAndUpdate]);
+
+    it('keeps the restore hint for a contact that is only deleted', function (ImportMode $mode, string $expected) {
+        $nora = Contact::factory()->create(['organization_id' => $this->org->id, 'name' => 'Nora', 'email' => 'nora@example.test']);
+        $nora->delete();
+
+        $notification = ($this->importFile)("id,name\n{$nora->id},Nora\n", $mode);
+
+        expect($notification->data['body'])->toContain(str_replace('{id}', (string) $nora->id, $expected))
+            ->and($notification->data['body'])->not->toContain('was erased');
+    })->with([
+        'create only' => [ImportMode::CreateOnly, 'A deleted contact with id {id} already exists. Restore it from the trash instead of importing it again.'],
+        'update only' => [ImportMode::UpdateOnly, 'The contact with id {id} is deleted. Restore it from the trash first.'],
+    ]);
+
+    it('does not reveal an erased contact of another organization', function (ImportMode $mode) {
+        $other = Organization::factory()->create();
+        $gil = Contact::factory()->erased()->create(['organization_id' => $other->id]);
+        $before = $gil->only(['name', 'email', 'erased_at', 'deleted_at']);
+
+        $notification = ($this->importFile)("id,name\n{$gil->id},Gil\n", $mode);
+
+        expect($notification->data['body'])->toContain("Row 1: No contact with id {$gil->id}.")
+            ->and($notification->data['body'])->not->toContain('erased')
+            ->and(($this->fresh)($gil)->only(['name', 'email', 'erased_at', 'deleted_at']))->toEqual($before);
+    })->with([ImportMode::UpdateOnly, ImportMode::CreateAndUpdate]);
 });

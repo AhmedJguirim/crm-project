@@ -46,6 +46,7 @@ class ContactsTable
             ->modifyQueryUsing(fn (Builder $query): Builder => $query->with(['owner.organizations', 'tags']))
             ->columns([
                 TextColumn::make('name')
+                    ->description(fn (Contact $record): ?string => $record->isErased() ? 'Personal data erased' : null)
                     ->searchable()
                     ->sortable(),
 
@@ -128,6 +129,16 @@ class ContactsTable
                     ->searchable(),
 
                 CreatedDateFilter::make('contact'),
+
+                TernaryFilter::make('erased')
+                    ->label('Erased')
+                    ->placeholder('Include erased contacts')
+                    ->trueLabel('Only erased contacts')
+                    ->falseLabel('Without erased contacts')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->whereNotNull('contacts.erased_at'),
+                        false: fn (Builder $query): Builder => $query->whereNull('contacts.erased_at'),
+                    ),
 
                 TrashedFilter::make(),
             ])
