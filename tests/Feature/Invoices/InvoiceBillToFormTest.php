@@ -4,7 +4,7 @@ use App\Enums\InvoiceStatus;
 use App\Filament\Resources\Invoices\Pages\CreateInvoice;
 use App\Filament\Resources\Invoices\Pages\EditInvoice;
 use App\Filament\Resources\Invoices\Pages\ViewInvoice;
-use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
+use App\Filament\Support\BillingDocumentFields;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
@@ -163,9 +163,9 @@ describe('the defaults while filling the form', function () {
     });
 
     test('the default company is null without a contact', function () {
-        expect(InvoiceForm::defaultCompanyId(null, $this->rollout))->toBeNull()
-            ->and(InvoiceForm::defaultCompanyId($this->liam->id, $this->rollout))->toBe($this->initech->id)
-            ->and(InvoiceForm::defaultCompanyId($this->liam->id))->toBeNull();
+        expect(BillingDocumentFields::defaultCompanyId(null, $this->rollout))->toBeNull()
+            ->and(BillingDocumentFields::defaultCompanyId($this->liam->id, $this->rollout))->toBe($this->initech->id)
+            ->and(BillingDocumentFields::defaultCompanyId($this->liam->id))->toBeNull();
     });
 });
 

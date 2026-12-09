@@ -5,7 +5,7 @@ use App\Enums\OrganizationRole;
 use App\Filament\Pages\Tenancy\EditOrganization;
 use App\Filament\Resources\Invoices\Pages\CreateInvoice;
 use App\Filament\Resources\Invoices\Pages\EditInvoice;
-use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
+use App\Filament\Support\BillingDocumentFields;
 use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\Organization;
@@ -99,7 +99,7 @@ test('a forged out-of-range default set straight into the state is refused', fun
     $page = Livewire::test(CreateInvoice::class)->fillForm(['contact_id' => $this->contact->id, 'lines' => [invoiceLineState('Audit', '1', '100.00', '20')]]);
     $page->set('data.default_tax_rate', '250')->call('create');
 
-    expect($page->errors()->get('data.default_tax_rate'))->toBe([InvoiceForm::TAX_RATE_MESSAGE])
+    expect($page->errors()->get('data.default_tax_rate'))->toBe([BillingDocumentFields::TAX_RATE_MESSAGE])
         ->and(Invoice::query()->count())->toBe(0);
 });
 

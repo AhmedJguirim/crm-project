@@ -5,7 +5,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
 use App\Filament\Resources\Invoices\Pages\CreateInvoice;
 use App\Filament\Resources\Invoices\Pages\EditInvoice;
-use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
+use App\Filament\Support\BillingDocumentFields;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
@@ -130,7 +130,7 @@ test('the edit page shows the net total of each stored line', function () {
 });
 
 test('the lines for the service turn ints and floats into strings and keep absent keys absent', function () {
-    expect(InvoiceForm::linesForService([['description' => 'A', 'quantity' => 2, 'unit_price' => 1500.0, 'line_tax' => 5]]))
+    expect(BillingDocumentFields::linesForService([['description' => 'A', 'quantity' => 2, 'unit_price' => 1500.0, 'line_tax' => 5]]))
         ->toBe([['description' => 'A', 'quantity' => '2', 'unit_price' => '1500']]);
 });
 

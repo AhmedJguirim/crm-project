@@ -6,6 +6,7 @@ use App\Enums\InvoiceStatus;
 use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
 use App\Filament\Resources\Invoices\Tables\InvoicesTable;
+use App\Filament\Support\BillingDocumentFields;
 use App\Models\Invoice;
 use App\Models\User;
 use App\Services\Invoices\InvoiceEmails;
@@ -257,6 +258,6 @@ class ViewInvoice extends ViewRecord
      */
     private function issuesInForeignCurrency(): bool
     {
-        return $this->getRecord()->currency->value !== InvoiceForm::homeCurrencyCode();
+        return $this->getRecord()->currency->value !== BillingDocumentFields::homeCurrencyCode();
     }
 }

@@ -5,7 +5,7 @@ namespace App\Filament\Resources\Invoices\Pages;
 use App\Enums\InvoiceStatus;
 use App\Exceptions\InvoiceLinesRefused;
 use App\Filament\Resources\Invoices\InvoiceResource;
-use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
+use App\Filament\Support\BillingDocumentFields;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
@@ -66,7 +66,7 @@ class CreateInvoice extends CreateRecord
                 function (string $number) use ($data, $lines): Invoice {
                     $invoice = parent::handleRecordCreation([...$data, 'invoice_number' => $number, 'amount' => '0.00']);
 
-                    app(InvoiceLines::class)->replace($invoice, InvoiceForm::linesForService($lines));
+                    app(InvoiceLines::class)->replace($invoice, BillingDocumentFields::linesForService($lines));
 
                     return $invoice;
                 },
@@ -110,7 +110,7 @@ class CreateInvoice extends CreateRecord
 
             if ($deal?->contact !== null) {
                 return [
-                    'company_id' => InvoiceForm::defaultCompanyId($deal->contact_id, $deal),
+                    'company_id' => BillingDocumentFields::defaultCompanyId($deal->contact_id, $deal),
                     'contact_id' => $deal->contact_id,
                     'deal_id' => $deal->id,
                     'lines' => [['description' => $deal->title, 'quantity' => '1', 'unit_price' => $deal->value, 'tax_rate' => (string) (CurrentOrganization::find()?->default_tax_rate ?? '0')]],
@@ -130,7 +130,7 @@ class CreateInvoice extends CreateRecord
             return [];
         }
 
-        return ['company_id' => InvoiceForm::defaultCompanyId($contact->id), 'contact_id' => $contact->id];
+        return ['company_id' => BillingDocumentFields::defaultCompanyId($contact->id), 'contact_id' => $contact->id];
     }
 
     private function positiveIntOrNull(?string $value): ?int

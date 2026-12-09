@@ -3,7 +3,7 @@
 use App\Data\OrganizationData;
 use App\Enums\OrganizationRole;
 use App\Filament\Pages\Tenancy\EditOrganization;
-use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
+use App\Filament\Support\BillingDocumentFields;
 use App\Models\Organization;
 use App\Models\User;
 use Filament\Facades\Filament;
@@ -275,7 +275,7 @@ describe('billing details', function () {
             ->fillForm(['default_tax_rate' => $value])
             ->call('save');
 
-        expect($component->errors()->get('data.default_tax_rate'))->toBe([InvoiceForm::TAX_RATE_MESSAGE])
+        expect($component->errors()->get('data.default_tax_rate'))->toBe([BillingDocumentFields::TAX_RATE_MESSAGE])
             ->and($this->acme->fresh()->default_tax_rate)->toBe('0.00');
     })->with(['-1', '100.01', '7.255', 'abc', '']);
 

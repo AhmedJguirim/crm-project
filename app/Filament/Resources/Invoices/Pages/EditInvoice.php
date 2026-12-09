@@ -5,8 +5,8 @@ namespace App\Filament\Resources\Invoices\Pages;
 use App\Enums\InvoiceStatus;
 use App\Exceptions\InvoiceLinesRefused;
 use App\Filament\Resources\Invoices\InvoiceResource;
-use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
 use App\Filament\Resources\Invoices\Tables\InvoicesTable;
+use App\Filament\Support\BillingDocumentFields;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
 use App\Services\Invoices\InvoiceLines;
@@ -92,7 +92,7 @@ class EditInvoice extends EditRecord
         try {
             return DB::transaction(function () use ($record, $data, $lines): Model {
                 if (is_array($lines)) {
-                    app(InvoiceLines::class)->replace($record, InvoiceForm::linesForService($lines));
+                    app(InvoiceLines::class)->replace($record, BillingDocumentFields::linesForService($lines));
                 }
 
                 return parent::handleRecordUpdate($record, $data);

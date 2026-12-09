@@ -4,7 +4,7 @@ namespace App\Filament\Pages\Tenancy;
 
 use App\Actions\Organization\DeleteOrganization;
 use App\Filament\Actions\ExportEverythingAction;
-use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
+use App\Filament\Support\BillingDocumentFields;
 use App\Filament\Support\OrganizationCurrencySelect;
 use App\Filament\Support\OrganizationNameInput;
 use App\Filament\Support\OrganizationTimezoneSelect;
@@ -105,11 +105,11 @@ class EditOrganization extends EditTenantProfile
                             ->rules(['decimal:0,2'])
                             ->suffix('%')
                             ->validationMessages([
-                                'required' => InvoiceForm::TAX_RATE_MESSAGE,
-                                'numeric' => InvoiceForm::TAX_RATE_MESSAGE,
-                                'min' => InvoiceForm::TAX_RATE_MESSAGE,
-                                'max' => InvoiceForm::TAX_RATE_MESSAGE,
-                                'decimal' => InvoiceForm::TAX_RATE_MESSAGE,
+                                'required' => BillingDocumentFields::TAX_RATE_MESSAGE,
+                                'numeric' => BillingDocumentFields::TAX_RATE_MESSAGE,
+                                'min' => BillingDocumentFields::TAX_RATE_MESSAGE,
+                                'max' => BillingDocumentFields::TAX_RATE_MESSAGE,
+                                'decimal' => BillingDocumentFields::TAX_RATE_MESSAGE,
                             ]),
                         Textarea::make('tax_exempt_note')
                             ->label('Default VAT exempt note')

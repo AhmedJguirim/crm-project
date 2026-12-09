@@ -3,7 +3,7 @@
 use App\Enums\InvoiceStatus;
 use App\Filament\Resources\Invoices\Pages\CreateInvoice;
 use App\Filament\Resources\Invoices\Pages\EditInvoice;
-use App\Filament\Resources\Invoices\Schemas\InvoiceForm;
+use App\Filament\Support\BillingDocumentFields;
 use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
@@ -140,7 +140,7 @@ test('forged rates on an issued invoice are ignored', function () {
 });
 
 test('the service input of the form keeps four line keys', function () {
-    $lines = InvoiceForm::linesForService([
+    $lines = BillingDocumentFields::linesForService([
         [...invoiceLineState('A', '2', '10.00', '20'), 'line_tax' => '9.99', 'organization_id' => 99, 'invoice_id' => 1],
         'not an array',
         ['description' => 'B', 'quantity' => 1, 'unit_price' => 2.5, 'tax_rate' => 20],
