@@ -49,4 +49,20 @@ enum QuoteStatus: string implements HasColor, HasIcon, HasLabel
             self::Expired => Heroicon::OutlinedClock,
         };
     }
+
+    /**
+     * Whether a quote with this status may be moved to the status by a status action.
+     */
+    public function canMoveTo(self $to): bool
+    {
+        $allowed = match ($this) {
+            self::Draft => [self::Sent],
+            self::Sent => [self::Accepted, self::Declined, self::Expired, self::Draft],
+            self::Accepted => [self::Declined, self::Draft],
+            self::Declined => [self::Accepted, self::Draft],
+            self::Expired => [self::Accepted, self::Declined, self::Draft],
+        };
+
+        return in_array($to, $allowed, true);
+    }
 }

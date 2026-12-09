@@ -343,6 +343,38 @@ describe('policies', function () {
             ->and(Gate::forUser($carl)->allows('changeStatus', $invoice))->toBeFalse();
     });
 
+    it('lets only admins, the owner and the creator change the status of a quote', function () {
+        $carl = ($this->userWith)(OrganizationRole::Member);
+        $mia = ($this->userWith)(OrganizationRole::Member);
+        $ada = ($this->userWith)(OrganizationRole::Admin);
+        $vic = ($this->userWith)(OrganizationRole::Viewer);
+        $stranger = ($this->userWith)(OrganizationRole::Owner, Organization::factory()->create());
+        $quote = Quote::factory()->create(['organization_id' => $this->acme->id, 'created_by' => $carl->id]);
+
+        expect(Gate::forUser($this->owner)->allows('changeStatus', $quote))->toBeTrue('owner')
+            ->and(Gate::forUser($ada)->allows('changeStatus', $quote))->toBeTrue('admin')
+            ->and(Gate::forUser($carl)->allows('changeStatus', $quote))->toBeTrue('creator')
+            ->and(Gate::forUser($mia)->allows('changeStatus', $quote))->toBeFalse('other member')
+            ->and(Gate::forUser($vic)->allows('changeStatus', $quote))->toBeFalse('viewer')
+            ->and(Gate::forUser($stranger)->allows('changeStatus', $quote))->toBeFalse('other organization');
+
+        $this->acme->members()->updateExistingPivot($carl->id, ['role' => OrganizationRole::Viewer->value]);
+        expect(Gate::forUser($carl->fresh())->allows('changeStatus', $quote))->toBeFalse('creator demoted to viewer');
+
+        $this->acme->members()->detach($carl->id);
+        expect(Gate::forUser($carl->fresh())->allows('changeStatus', $quote))->toBeFalse('creator removed');
+    });
+
+    it('lets only admins and the owner change the status of a quote without a creator', function () {
+        $carl = ($this->userWith)(OrganizationRole::Member);
+        $ada = ($this->userWith)(OrganizationRole::Admin);
+        $quote = Quote::factory()->create(['organization_id' => $this->acme->id, 'created_by' => null]);
+
+        expect(Gate::forUser($this->owner)->allows('changeStatus', $quote))->toBeTrue()
+            ->and(Gate::forUser($ada)->allows('changeStatus', $quote))->toBeTrue()
+            ->and(Gate::forUser($carl)->allows('changeStatus', $quote))->toBeFalse();
+    });
+
     it('deny everything to a member of another organization', function (string $model, bool $definition, string $policy) {
         $globex = Organization::factory()->create();
         $stranger = ($this->userWith)(OrganizationRole::Owner, $globex);
