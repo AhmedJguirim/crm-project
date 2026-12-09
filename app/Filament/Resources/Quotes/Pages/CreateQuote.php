@@ -79,7 +79,7 @@ class CreateQuote extends CreateRecord
 
     protected function getRedirectUrl(): string
     {
-        return QuoteResource::getUrl('edit', ['record' => $this->record]);
+        return QuoteResource::getUrl('view', ['record' => $this->record]);
     }
 
     protected function getCreatedNotificationTitle(): ?string

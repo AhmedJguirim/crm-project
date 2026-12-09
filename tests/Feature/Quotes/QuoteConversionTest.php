@@ -6,7 +6,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\QuoteStatus;
 use App\Exceptions\QuoteConversionRefused;
 use App\Filament\Resources\Invoices\InvoiceResource;
-use App\Filament\Resources\Quotes\Pages\EditQuote;
+use App\Filament\Resources\Quotes\Pages\ViewQuote;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Deal;
@@ -297,10 +297,10 @@ test('a refusal from the invoice lines rolls everything back', function () {
         ->and($this->deal->fresh()->status)->toBe(DealStatus::Open);
 });
 
-test('the edit page converts and redirects', function () {
+test('the view page converts and redirects', function () {
     $quote = ($this->makeQuote)();
 
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id])
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->assertActionVisible('convertToInvoice')
         ->assertActionHidden('viewConvertedInvoice')
         ->mountAction('convertToInvoice')
@@ -320,7 +320,7 @@ test('the edit page converts and redirects', function () {
 test('unticking the box keeps the deal open', function () {
     $quote = ($this->makeQuote)();
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->mountAction('convertToInvoice')
         ->setActionData(['mark_deal_won' => false])
         ->callMountedAction();
@@ -334,13 +334,13 @@ test('the checkbox follows the deal', function () {
     $quote = ($this->makeQuote)();
     DealStageMover::moveToLost($this->deal, null, null);
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->mountAction('convertToInvoice')
         ->assertActionDataSet(['mark_deal_won' => false]);
 
     $quote->forceFill(['deal_id' => null])->save();
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->mountAction('convertToInvoice')
         ->tap(fn ($page) => expect($page->get('mountedActions.0.data'))->not->toHaveKey('mark_deal_won'))
         ->callMountedAction();
@@ -352,7 +352,7 @@ test('a won deal shows no checkbox and the call still converts', function () {
     $quote = ($this->makeQuote)();
     DealStageMover::move($this->deal, DefaultPipeline::stageOfType($this->org->id, DealStatus::Won));
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->mountAction('convertToInvoice')
         ->tap(fn ($page) => expect($page->get('mountedActions.0.data'))->not->toHaveKey('mark_deal_won'))
         ->callMountedAction();
@@ -362,7 +362,7 @@ test('a won deal shows no checkbox and the call still converts', function () {
 
 test('the convert action is shown for an accepted quote only', function (QuoteStatus $status, bool $visible) {
     $quote = ($this->makeQuote)($status);
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id]);
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id]);
 
     $visible ? $page->assertActionVisible('convertToInvoice') : $page->assertActionHidden('convertToInvoice');
 })->with([
@@ -378,7 +378,7 @@ test('after conversion the page shows the link, not the action', function () {
     app(QuoteConversion::class)->convert($quote, false);
     $invoice = Invoice::query()->sole();
 
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id])
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->assertActionHidden('convertToInvoice')
         ->assertActionVisible('viewConvertedInvoice')
         ->assertActionHasUrl('viewConvertedInvoice', InvoiceResource::getUrl('view', ['record' => $invoice]));
@@ -389,7 +389,7 @@ test('after conversion the page shows the link, not the action', function () {
 
     $invoice->delete();
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->assertActionHidden('viewConvertedInvoice')
         ->assertActionHidden('convertToInvoice');
 });
@@ -397,7 +397,7 @@ test('after conversion the page shows the link, not the action', function () {
 test('a service refusal on the page shows a notification and does not redirect', function () {
     $quote = ($this->makeQuote)();
 
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id])->mountAction('convertToInvoice');
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id])->mountAction('convertToInvoice');
 
     $this->jane->delete();
 
@@ -414,7 +414,7 @@ test('a service refusal on the page shows a notification and does not redirect',
 test('a quote converted under an open modal creates no second invoice', function () {
     $quote = ($this->makeQuote)();
 
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id])->mountAction('convertToInvoice');
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id])->mountAction('convertToInvoice');
 
     app(QuoteConversion::class)->convert(Quote::query()->findOrFail($quote->id), false);
 

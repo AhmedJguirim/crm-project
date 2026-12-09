@@ -3,6 +3,7 @@
 use App\Enums\QuoteStatus;
 use App\Exceptions\QuoteStatusRefused;
 use App\Filament\Resources\Quotes\Pages\EditQuote;
+use App\Filament\Resources\Quotes\Pages\ViewQuote;
 use App\Filament\Resources\Quotes\QuoteResource;
 use App\Models\Contact;
 use App\Models\Organization;
@@ -122,7 +123,7 @@ test('a converted quote is frozen', function () {
 
     expect($quote->fresh()->status)->toBe(QuoteStatus::Accepted);
 
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id]);
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id]);
 
     foreach (QUOTE_STATUS_ACTIONS as $action) {
         $page->assertActionHidden($action);
@@ -180,7 +181,7 @@ test('a quote of another organization is not reachable through the service', fun
 
 test('the header actions shown for each status', function (QuoteStatus $status, array $visible) {
     $quote = ($this->makeQuote)($status);
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id]);
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id]);
 
     foreach (QUOTE_STATUS_ACTIONS as $action) {
         in_array($action, $visible, true) ? $page->assertActionVisible($action) : $page->assertActionHidden($action);
@@ -193,12 +194,12 @@ test('the header actions shown for each status', function (QuoteStatus $status, 
     'expired' => [QuoteStatus::Expired, ['markAsAccepted', 'markAsDeclined', 'backToDraft']],
 ]);
 
-test('a draft quote is marked as sent from the edit page', function () {
+test('a draft quote is marked as sent from the view page', function () {
     $quote = ($this->makeQuote)();
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->callAction('markAsSent')
-        ->assertRedirect(QuoteResource::getUrl('edit', ['record' => $quote]));
+        ->assertRedirect(QuoteResource::getUrl('view', ['record' => $quote]));
 
     expect($quote->fresh()->status)->toBe(QuoteStatus::Sent)
         ->and(($this->lastNotification)()->getTitle())->toBe('Quote marked as sent');
@@ -211,7 +212,7 @@ test('a draft quote is marked as sent from the edit page', function () {
 test('each action applies its own status and title', function (string $action, QuoteStatus $from, QuoteStatus $to, string $title) {
     $quote = ($this->makeQuote)($from);
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])->callAction($action);
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])->callAction($action);
 
     expect($quote->fresh()->status)->toBe($to)
         ->and(($this->lastNotification)()->getTitle())->toBe($title);
@@ -225,7 +226,7 @@ test('each action applies its own status and title', function (string $action, Q
 test('back to draft unlocks the lines again', function () {
     $quote = ($this->makeQuote)(QuoteStatus::Accepted);
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])->callAction('backToDraft');
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])->callAction('backToDraft');
 
     expect($quote->fresh()->status)->toBe(QuoteStatus::Draft)
         ->and(($this->lastNotification)()->getTitle())->toBe('Quote moved back to Draft');
@@ -243,7 +244,7 @@ test('back to draft unlocks the lines again', function () {
 
 test('a refusal from the service is shown as a message on the page', function () {
     $quote = ($this->makeQuote)(QuoteStatus::Sent);
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id]);
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id]);
 
     $this->mock(QuoteStatuses::class, fn ($mock) => $mock->shouldReceive('change')->andThrow(new QuoteStatusRefused(QUOTE_CHANGED_MESSAGE)));
 
@@ -258,7 +259,7 @@ test('a refusal from the service is shown as a message on the page', function ()
 
 test('a status move made invalid under an open confirm modal is not applied', function () {
     $quote = ($this->makeQuote)(QuoteStatus::Sent);
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id])->mountAction('markAsAccepted');
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id])->mountAction('markAsAccepted');
 
     DB::table('quotes')->where('id', $quote->id)->update(['status' => QuoteStatus::Draft->value]);
 

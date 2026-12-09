@@ -31,7 +31,7 @@ class QuoteStatusActions
                 Heroicon::OutlinedPaperAirplane,
                 'info',
                 'Mark quote as sent?',
-                "The lines, currency, company and VAT exempt note can't change once the quote is sent. Changes not saved on this page are lost.",
+                "The lines, currency, company and VAT exempt note can't change once the quote is sent.",
                 'Quote marked as sent',
             ),
             self::make(
@@ -41,7 +41,7 @@ class QuoteStatusActions
                 Heroicon::OutlinedCheckCircle,
                 'success',
                 'Mark quote as accepted?',
-                'Use this when the client accepted the quote. Changes not saved on this page are lost.',
+                'Use this when the client accepted the quote.',
                 'Quote marked as accepted',
             ),
             self::make(
@@ -51,7 +51,7 @@ class QuoteStatusActions
                 Heroicon::OutlinedXCircle,
                 'danger',
                 'Mark quote as declined?',
-                'Use this when the client declined the quote. Changes not saved on this page are lost.',
+                'Use this when the client declined the quote.',
                 'Quote marked as declined',
             ),
             self::make(
@@ -61,7 +61,7 @@ class QuoteStatusActions
                 Heroicon::OutlinedClock,
                 'warning',
                 'Mark quote as expired?',
-                'Use this when the quote is no longer valid. Changes not saved on this page are lost.',
+                'Use this when the quote is no longer valid.',
                 'Quote marked as expired',
             ),
             self::make(
@@ -71,7 +71,7 @@ class QuoteStatusActions
                 Heroicon::OutlinedArrowUturnLeft,
                 'gray',
                 'Move quote back to Draft?',
-                'The quote can be edited again. Mark it as sent when it is ready. Changes not saved on this page are lost.',
+                'The quote can be edited again. Mark it as sent when it is ready.',
                 'Quote moved back to Draft',
             ),
         ];
@@ -115,7 +115,7 @@ class QuoteStatusActions
                     ->title(NotificationText::plain($successTitle))
                     ->send();
 
-                $action->redirect(QuoteResource::getUrl('edit', ['record' => $record]));
+                $action->redirect(QuoteResource::getUrl('view', ['record' => $record]));
             });
     }
 }

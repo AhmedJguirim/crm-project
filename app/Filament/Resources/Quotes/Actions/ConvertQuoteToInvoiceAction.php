@@ -32,7 +32,7 @@ class ConvertQuoteToInvoiceAction
             ->visible(fn (Quote $record): bool => ! $record->isConverted() && $record->status === QuoteStatus::Accepted)
             ->requiresConfirmation()
             ->modalHeading('Convert quote to invoice?')
-            ->modalDescription('A Draft invoice is created with the lines, currency, VAT and bill-to of this quote. A quote can be converted only once. Changes not saved on this page are lost.')
+            ->modalDescription('A Draft invoice is created with the lines, currency, VAT and bill-to of this quote. A quote can be converted only once.')
             ->modalSubmitActionLabel('Convert to Invoice')
             ->schema(fn (Quote $record): array => self::fields($record))
             ->action(function (Quote $record, array $data, Action $action): void {

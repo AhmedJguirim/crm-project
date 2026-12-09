@@ -98,6 +98,6 @@ test('global search returns my quote by number and by contact name, never anothe
 
         expect($results)->toHaveCount(1)
             ->and($results->first()->title)->toBe('Q-2026-001')
-            ->and($results->first()->url)->toContain('/'.$mine->id.'/edit');
+            ->and($results->first()->url)->toEndWith('/quotes/'.$mine->id);
     }
 });

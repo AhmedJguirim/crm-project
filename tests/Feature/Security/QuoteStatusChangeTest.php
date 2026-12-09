@@ -2,7 +2,7 @@
 
 use App\Enums\OrganizationRole;
 use App\Enums\QuoteStatus;
-use App\Filament\Resources\Quotes\Pages\EditQuote;
+use App\Filament\Resources\Quotes\Pages\ViewQuote;
 use App\Filament\Resources\Quotes\QuoteResource;
 use App\Models\Contact;
 use App\Models\Quote;
@@ -52,7 +52,7 @@ test('the status actions are shown to the owner, admins and the creator only', f
     $quote = ($this->makeQuote)($status);
     ($this->as)($who === 'owner' ? $this->owner : $this->{$who});
 
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id]);
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id]);
 
     $visible ? $page->assertActionVisible($action) : $page->assertActionHidden($action);
 })->with([
@@ -74,11 +74,24 @@ test('a viewer cannot open the edit page at all', function () {
     expect($quote->fresh()->status)->toBe(QuoteStatus::Draft);
 });
 
+test('a viewer opens the view page without any status action', function () {
+    $quote = ($this->makeQuote)(QuoteStatus::Sent);
+    ($this->as)($this->vic);
+
+    $this->get(QuoteResource::getUrl('view', ['record' => $quote], tenant: $this->org))->assertOk();
+
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id])->assertActionHidden('markAsAccepted')->assertActionHidden('backToDraft');
+
+    ($this->forged)($page, 'markAsAccepted');
+
+    expect($quote->fresh()->status)->toBe(QuoteStatus::Sent);
+});
+
 test('a non-creator member forging a status action changes nothing', function (string $action, QuoteStatus $from) {
     $quote = ($this->makeQuote)($from);
     ($this->as)($this->mia);
 
-    ($this->forged)(Livewire::test(EditQuote::class, ['record' => $quote->id]), $action);
+    ($this->forged)(Livewire::test(ViewQuote::class, ['record' => $quote->id]), $action);
 
     expect($quote->fresh()->status)->toBe($from);
 })->with([
@@ -87,15 +100,15 @@ test('a non-creator member forging a status action changes nothing', function (s
     'back to draft' => ['backToDraft', QuoteStatus::Sent],
 ]);
 
-test('the creator demoted to viewer while the page is open is refused on the next request', function () {
+test('the creator demoted to viewer while the view page is open is refused on the next request', function () {
     $quote = ($this->makeQuote)(QuoteStatus::Draft);
     ($this->as)($this->carl);
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id]);
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id]);
 
     $this->org->members()->updateExistingPivot($this->carl->id, ['role' => OrganizationRole::Viewer->value]);
     ($this->as)($this->carl->fresh());
 
-    $page->call('mountAction', 'markAsSent', [], [])->assertForbidden();
+    $page->call('mountAction', 'markAsSent', [], [])->assertActionNotMounted()->call('callMountedAction');
 
     expect($quote->fresh()->status)->toBe(QuoteStatus::Draft);
 });
@@ -106,6 +119,7 @@ test('a user of another organization cannot reach the quote', function () {
     $this->actingAs($gus);
     Filament::setTenant($gus->personalOrganization());
 
+    $this->get(QuoteResource::getUrl('view', ['record' => $quote], tenant: $gus->personalOrganization()))->assertNotFound();
     $this->get(QuoteResource::getUrl('edit', ['record' => $quote], tenant: $gus->personalOrganization()))->assertNotFound();
 
     expect($quote->fresh()->status)->toBe(QuoteStatus::Draft);

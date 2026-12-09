@@ -30,6 +30,7 @@ dataset('malformed record pages', [
     'deals edit' => [DealResource::class, 'edit'],
     'invoices view' => [InvoiceResource::class, 'view'],
     'invoices edit' => [InvoiceResource::class, 'edit'],
+    'quotes view' => [QuoteResource::class, 'view'],
     'quotes edit' => [QuoteResource::class, 'edit'],
     'segments view' => [SegmentResource::class, 'view'],
     'segments rules' => [SegmentResource::class, 'rules'],

@@ -5,6 +5,7 @@ use App\Enums\QuoteStatus;
 use App\Filament\Resources\Quotes\Pages\CreateQuote;
 use App\Filament\Resources\Quotes\Pages\EditQuote;
 use App\Filament\Resources\Quotes\Pages\ListQuotes;
+use App\Filament\Resources\Quotes\Pages\ViewQuote;
 use App\Filament\Resources\Quotes\QuoteResource;
 use App\Models\Contact;
 use App\Models\Organization;
@@ -49,9 +50,10 @@ afterEach(function () {
     Carbon::setTestNow();
 });
 
-test('the three pages load', function () {
+test('the four pages load', function () {
     Livewire::test(ListQuotes::class)->assertOk();
     Livewire::test(CreateQuote::class)->assertOk();
+    Livewire::test(ViewQuote::class, ['record' => $this->quote->id])->assertOk();
     Livewire::test(EditQuote::class, ['record' => $this->quote->id])->assertOk();
 });
 
@@ -84,14 +86,16 @@ test('the list shows the trashed contact and company with a deleted label', func
 test('another organization quote URL answers 404', function () {
     $foreign = Quote::factory()->create(['organization_id' => Organization::factory()->create()->id]);
 
+    $this->get(QuoteResource::getUrl('view', ['record' => $foreign], tenant: $this->org))->assertNotFound();
     $this->get(QuoteResource::getUrl('edit', ['record' => $foreign], tenant: $this->org))->assertNotFound();
 });
 
-test('roles', function (OrganizationRole $role, int $create, int $edit, ?bool $delete) {
+test('roles', function (OrganizationRole $role, int $create, int $view, int $edit, ?bool $delete) {
     ($this->actAs)($role);
 
     $this->get(QuoteResource::getUrl('index', tenant: $this->org))->assertOk();
     $this->get(QuoteResource::getUrl('create', tenant: $this->org))->assertStatus($create);
+    $this->get(QuoteResource::getUrl('view', ['record' => $this->quote], tenant: $this->org))->assertStatus($view);
     $this->get(QuoteResource::getUrl('edit', ['record' => $this->quote], tenant: $this->org))->assertStatus($edit);
 
     if ($delete === null) {
@@ -102,10 +106,10 @@ test('roles', function (OrganizationRole $role, int $create, int $edit, ?bool $d
 
     $delete ? $page->assertActionVisible(DeleteAction::class) : $page->assertActionHidden(DeleteAction::class);
 })->with([
-    'owner' => [OrganizationRole::Owner, 200, 200, true],
-    'admin' => [OrganizationRole::Admin, 200, 200, true],
-    'member' => [OrganizationRole::Member, 200, 200, false],
-    'viewer' => [OrganizationRole::Viewer, 403, 403, null],
+    'owner' => [OrganizationRole::Owner, 200, 200, 200, true],
+    'admin' => [OrganizationRole::Admin, 200, 200, 200, true],
+    'member' => [OrganizationRole::Member, 200, 200, 200, false],
+    'viewer' => [OrganizationRole::Viewer, 403, 200, 403, null],
 ]);
 
 test('a member calling the delete action does not delete the quote', function () {

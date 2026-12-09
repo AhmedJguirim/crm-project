@@ -104,10 +104,10 @@ test('creating a quote stores the number, Draft, the creator and the lines', fun
         ->and($quote->lines->pluck('position')->all())->toBe([1, 2, 3]);
 });
 
-test('the create page redirects to the edit page of the new quote', function () {
+test('the create page redirects to the view page of the new quote', function () {
     $page = ($this->createPage)([invoiceLineState()])->call('create');
 
-    $page->assertRedirect(QuoteResource::getUrl('edit', ['record' => Quote::query()->sole()], tenant: $this->org));
+    $page->assertRedirect(QuoteResource::getUrl('view', ['record' => Quote::query()->sole()], tenant: $this->org));
 });
 
 test('tax per line', function () {

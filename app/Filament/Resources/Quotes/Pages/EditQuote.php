@@ -3,8 +3,6 @@
 namespace App\Filament\Resources\Quotes\Pages;
 
 use App\Exceptions\LinesRefused;
-use App\Filament\Resources\Quotes\Actions\ConvertQuoteToInvoiceAction;
-use App\Filament\Resources\Quotes\Actions\QuoteStatusActions;
 use App\Filament\Resources\Quotes\QuoteResource;
 use App\Filament\Support\BillingDocumentFields;
 use App\Models\Quote;
@@ -12,6 +10,7 @@ use App\Models\QuoteLine;
 use App\Services\Quotes\QuoteLines;
 use App\Support\NotificationText;
 use Filament\Actions\DeleteAction;
+use Filament\Actions\ViewAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Support\Enums\Width;
@@ -32,9 +31,7 @@ class EditQuote extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
-            ...QuoteStatusActions::all(),
-            ConvertQuoteToInvoiceAction::make(),
-            ConvertQuoteToInvoiceAction::viewInvoice(),
+            ViewAction::make(),
             DeleteAction::make(),
         ];
     }

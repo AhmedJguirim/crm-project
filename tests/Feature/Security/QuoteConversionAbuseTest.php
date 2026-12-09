@@ -5,7 +5,7 @@ use App\Enums\DealStatus;
 use App\Enums\OrganizationRole;
 use App\Enums\QuoteStatus;
 use App\Exceptions\QuoteConversionRefused;
-use App\Filament\Resources\Quotes\Pages\EditQuote;
+use App\Filament\Resources\Quotes\Pages\ViewQuote;
 use App\Filament\Resources\Quotes\QuoteResource;
 use App\Models\Contact;
 use App\Models\Deal;
@@ -76,7 +76,7 @@ test('only the owner, admins and the creator see Convert to Invoice', function (
     $quote = ($this->makeQuote)($this->mia);
     ($this->as)($who === 'owner' ? $this->owner : $this->{$who});
 
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id]);
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id]);
 
     $visible ? $page->assertActionVisible('convertToInvoice') : $page->assertActionHidden('convertToInvoice');
 })->with([
@@ -89,28 +89,28 @@ test('a member who is not the creator does not see Convert to Invoice', function
     $quote = ($this->makeQuote)($this->owner);
     ($this->as)($this->mia);
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])->assertActionHidden('convertToInvoice');
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])->assertActionHidden('convertToInvoice');
 });
 
 test('a non-creator member forging the conversion creates nothing', function () {
     $quote = ($this->makeQuote)($this->owner);
     ($this->as)($this->mia);
 
-    ($this->forged)(Livewire::test(EditQuote::class, ['record' => $quote->id]), 'convertToInvoice');
+    ($this->forged)(Livewire::test(ViewQuote::class, ['record' => $quote->id]), 'convertToInvoice');
 
     expect(Invoice::query()->withoutGlobalScopes()->count())->toBe(0)
         ->and($quote->fresh()->converted_at)->toBeNull();
 });
 
-test('the creator demoted to viewer while the page is open is refused', function () {
+test('the creator demoted to viewer while the view page is open is refused', function () {
     $quote = ($this->makeQuote)($this->mia);
     ($this->as)($this->mia);
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id]);
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id]);
 
     $this->org->members()->updateExistingPivot($this->mia->id, ['role' => OrganizationRole::Viewer->value]);
     ($this->as)($this->mia->fresh());
 
-    $page->call('mountAction', 'convertToInvoice', [], [])->assertForbidden();
+    $page->call('mountAction', 'convertToInvoice', [], [])->assertActionNotMounted()->call('callMountedAction');
 
     expect(Invoice::query()->withoutGlobalScopes()->count())->toBe(0)
         ->and($quote->fresh()->converted_at)->toBeNull();
@@ -121,7 +121,7 @@ test('a forged mark_deal_won and extra keys on a quote without a deal change not
     $quote = ($this->makeQuote)($this->owner);
     ($this->as)($this->owner);
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->mountAction('convertToInvoice')
         ->set('mountedActions.0.data', ['mark_deal_won' => true, 'deal_id' => $other->id, 'amount' => '1.00', 'currency' => 'USD'])
         ->callMountedAction();
@@ -140,7 +140,7 @@ test('a forged mark_deal_won never moves a deal other than the quote deal', func
     $quote = ($this->makeQuote)($this->owner, ['deal_id' => $own->id]);
     ($this->as)($this->owner);
 
-    Livewire::test(EditQuote::class, ['record' => $quote->id])
+    Livewire::test(ViewQuote::class, ['record' => $quote->id])
         ->mountAction('convertToInvoice')
         ->setActionData(['mark_deal_won' => true, 'deal_id' => $other->id])
         ->callMountedAction();
@@ -154,7 +154,7 @@ test('a deal title with markup stays a plain string in the checkbox helper text'
     $deal = Deal::factory()->create(['organization_id' => $this->org->id, 'contact_id' => $this->contact->id, 'title' => '<script>alert(1)</script>']);
     $quote = ($this->makeQuote)($this->owner, ['deal_id' => $deal->id]);
 
-    $page = Livewire::test(EditQuote::class, ['record' => $quote->id])->mountAction('convertToInvoice');
+    $page = Livewire::test(ViewQuote::class, ['record' => $quote->id])->mountAction('convertToInvoice');
 
     $schema = (fn () => $this->getMountedActionSchema())->call($page->instance());
     $checkbox = $schema->getFlatComponents()['mark_deal_won'] ?? null;
