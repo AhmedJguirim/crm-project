@@ -9,6 +9,7 @@ use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\Organization;
+use App\Models\Quote;
 use App\Models\Task;
 use App\Support\Security\SecurityLog;
 use App\Support\Tenancy\TenantContext;
@@ -40,6 +41,7 @@ class DownloadExportController extends Controller
         'tasks' => Task::class,
         'activities' => Activity::class,
         'invoices' => Invoice::class,
+        'quotes' => Quote::class,
         'contactdata' => Contact::class,
         'everything' => Organization::class,
     ];

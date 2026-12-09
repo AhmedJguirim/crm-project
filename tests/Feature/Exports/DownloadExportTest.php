@@ -9,6 +9,7 @@ use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\Organization;
+use App\Models\Quote;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Support\Facades\Gate;
@@ -168,7 +169,7 @@ describe('the access of the user at download time', function () {
 
         $response->assertOk();
         expect($response->streamedContent())->toBe("{$prefix} bytes");
-    })->with([OrganizationRole::Admin, OrganizationRole::Owner])->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'contactdata']);
+    })->with([OrganizationRole::Admin, OrganizationRole::Owner])->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'quotes', 'contactdata']);
 
     it('refuses a user who was demoted after asking for the export', function (OrganizationRole $role, string $prefix) {
         $file = ($this->stored)('xlsx', 'secret', $prefix);
@@ -179,7 +180,7 @@ describe('the access of the user at download time', function () {
         $this->acme->members()->updateExistingPivot($this->ann->id, ['role' => $role->value]);
 
         ($this->open)($url)->assertForbidden();
-    })->with([OrganizationRole::Member, OrganizationRole::Viewer])->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'contactdata']);
+    })->with([OrganizationRole::Member, OrganizationRole::Viewer])->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'quotes', 'contactdata']);
 
     it('refuses a user who was removed from the organization', function (string $prefix) {
         $file = ($this->stored)('xlsx', 'secret', $prefix);
@@ -188,7 +189,7 @@ describe('the access of the user at download time', function () {
         $this->acme->members()->detach($this->ann->id);
 
         ($this->open)($url)->assertForbidden();
-    })->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'contactdata']);
+    })->with(['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'quotes', 'contactdata']);
 
     it('refuses a link signed without an organization', function () {
         $file = ($this->stored)();
@@ -252,8 +253,8 @@ describe('the access of the user at download time', function () {
 });
 
 describe('the policy checked for the prefix of the file', function () {
-    it('maps the eight exports of today', function () {
-        expect(DownloadExportController::EXPORT_MODELS)->toBe(['contacts' => Contact::class, 'companies' => Company::class, 'deals' => Deal::class, 'tasks' => Task::class, 'activities' => Activity::class, 'invoices' => Invoice::class, 'contactdata' => Contact::class, 'everything' => Organization::class]);
+    it('maps the nine exports of today', function () {
+        expect(DownloadExportController::EXPORT_MODELS)->toBe(['contacts' => Contact::class, 'companies' => Company::class, 'deals' => Deal::class, 'tasks' => Task::class, 'activities' => Activity::class, 'invoices' => Invoice::class, 'quotes' => Quote::class, 'contactdata' => Contact::class, 'everything' => Organization::class]);
     });
 
     it('is told the prefix of every export job', function () {
@@ -266,7 +267,7 @@ describe('the policy checked for the prefix of the file', function () {
                 return $method->invoke((new ReflectionClass($class))->newInstanceWithoutConstructor());
             });
 
-        expect($prefixes)->toHaveCount(8)
+        expect($prefixes)->toHaveCount(9)
             ->and(array_keys(DownloadExportController::EXPORT_MODELS))->toContain(...$prefixes->all());
     });
 
@@ -291,6 +292,7 @@ describe('the policy checked for the prefix of the file', function () {
         'tasks' => ['tasks', Task::class],
         'activities' => ['activities', Activity::class],
         'invoices' => ['invoices', Invoice::class],
+        'quotes' => ['quotes', Quote::class],
         'contactdata' => ['contactdata', Contact::class],
         'everything' => ['everything', Organization::class],
     ]);

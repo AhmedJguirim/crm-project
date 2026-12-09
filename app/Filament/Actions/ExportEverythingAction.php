@@ -11,6 +11,7 @@ use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
 use App\Models\Organization;
+use App\Models\Quote;
 use App\Models\Task;
 use App\Support\Tenancy\CurrentOrganization;
 use Filament\Actions\Action;
@@ -19,7 +20,7 @@ use Filament\Support\Icons\Heroicon;
 /**
  * The "Export everything" button of Organization Settings (FEAT-221): the owner picks Excel or CSV and an
  * `ExportEverythingJob` builds one ZIP with a file per kind of record and a README.txt. The security log carries the
- * file label and the number of rows over the seven kinds, never a name.
+ * file label and the number of rows over the eight kinds, never a name.
  */
 class ExportEverythingAction
 {
@@ -53,7 +54,7 @@ class ExportEverythingAction
     }
 
     /**
-     * The rows the archive will hold over its seven files, for the security log.
+     * The rows the archive will hold over its eight files, for the security log.
      */
     private static function rowCount(int $organizationId): int
     {
@@ -63,6 +64,7 @@ class ExportEverythingAction
             + Task::query()->forOrganization($organizationId)->count()
             + Activity::query()->forOrganization($organizationId)->count()
             + Invoice::query()->forOrganization($organizationId)->count()
-            + InvoicePayment::query()->forOrganization($organizationId)->count();
+            + InvoicePayment::query()->forOrganization($organizationId)->count()
+            + Quote::query()->forOrganization($organizationId)->count();
     }
 }

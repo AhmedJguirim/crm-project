@@ -10,6 +10,7 @@ use App\Enums\ImportMode;
 use App\Enums\InvoicePaymentKind;
 use App\Enums\InvoiceStatus;
 use App\Enums\OrganizationRole;
+use App\Enums\QuoteStatus;
 use App\Enums\SegmentConditionType;
 use App\Enums\SegmentOperator;
 use App\Filament\Pages\Tenancy\EditOrganization;
@@ -29,11 +30,13 @@ use App\Models\InvoicePayment;
 use App\Models\LostReason;
 use App\Models\Organization;
 use App\Models\PipelineStage;
+use App\Models\Quote;
 use App\Models\Segment;
 use App\Models\Tag;
 use App\Models\Task;
 use App\Models\User;
 use App\Services\ContactExportWriter;
+use App\Services\Exports\OrganizationArchiveWriter;
 use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
 use Illuminate\Notifications\DatabaseNotification;
@@ -46,7 +49,7 @@ use Spatie\SimpleExcel\SimpleExcelReader;
  * FEAT-221: one ZIP with a file per kind of record and a README, for the owner.
  * FEAT-222: and a `definitions/` folder of reference files.
  */
-const EVERYTHING_RECORD_KINDS = ['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'payments'];
+const EVERYTHING_RECORD_KINDS = ['contacts', 'companies', 'deals', 'tasks', 'activities', 'invoices', 'payments', 'quotes'];
 
 const EVERYTHING_DEFINITION_KINDS = ['tags', 'company-types', 'contact-custom-fields', 'company-custom-fields', 'pipeline-stages', 'lost-reasons', 'segments', 'email-templates'];
 
@@ -123,6 +126,8 @@ beforeEach(function () {
     Invoice::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->ada->id, 'invoice_number' => 'INV-DRAFT', 'amount' => '300.00', 'status' => InvoiceStatus::Draft]);
     InvoicePayment::factory()->create(['organization_id' => $this->acme->id, 'invoice_id' => $sent->id, 'kind' => InvoicePaymentKind::Payment, 'amount' => '200.00', 'paid_on' => '2026-12-01']);
 
+    Quote::factory()->create(['organization_id' => $this->acme->id, 'contact_id' => $this->ada->id, 'quote_number' => 'Q-2026-0001', 'status' => QuoteStatus::Sent]);
+
     $this->globex = Organization::factory()->create(['name' => 'Globex']);
     Tag::factory()->for($this->globex)->create(['name' => 'Globex VIP']);
     CompanyType::factory()->create(['organization_id' => $this->globex->id, 'name' => 'Globex type']);
@@ -138,6 +143,7 @@ beforeEach(function () {
     Activity::factory()->create(['organization_id' => $this->globex->id, 'contact_id' => $globexAda->id, 'subject' => 'Globex call']);
     $globexInvoice = Invoice::factory()->create(['organization_id' => $this->globex->id, 'contact_id' => $globexAda->id, 'invoice_number' => 'INV-GLOBEX', 'status' => InvoiceStatus::Sent]);
     InvoicePayment::factory()->create(['organization_id' => $this->globex->id, 'invoice_id' => $globexInvoice->id, 'amount' => '77.00', 'reference' => 'globex-payment']);
+    Quote::factory()->create(['organization_id' => $this->globex->id, 'contact_id' => $globexAda->id, 'quote_number' => 'Q-GLOBEX']);
 
     $this->export = function (string $format = 'csv') {
         DatabaseNotification::query()->delete();
@@ -167,7 +173,7 @@ beforeEach(function () {
     $this->names = fn (array $rows, string $column): array => array_column($rows, $column);
 });
 
-it('gives the owner one ZIP with sixteen entries', function (string $format) {
+it('gives the owner one ZIP with seventeen entries', function (string $format) {
     ($this->export)($format)->assertHasNoActionErrors();
 
     $zip = new ZipArchive;
@@ -191,9 +197,9 @@ it('gives the owner one ZIP with sixteen entries', function (string $format) {
     expect($files)->toHaveCount(1)
         ->and($files[0])->toMatch('/^exports\/everything-o'.$this->acme->id.'-u'.$this->olga->id.'-[A-Za-z0-9]{40}\.zip$/')
         ->and($entries)->toBe($expected)
-        ->and($entries)->toHaveCount(16)
+        ->and($entries)->toHaveCount(17)
         ->and($notification->data['title'])->toBe('Export ready')
-        ->and($notification->data['body'])->toBe('8 records')
+        ->and($notification->data['body'])->toBe('9 records')
         ->and((int) $query['expires'])->toBe(now()->addHours(24)->getTimestamp())
         ->and($query['name'])->toBe('everything-2026-12-08.zip')
         ->and(($this->names)(($this->zipRows)("contacts.{$format}"), 'name'))->toBe(['Ada Lovelace'])
@@ -314,12 +320,13 @@ it('keeps the rows of the list exports: the same columns, only the live rows of 
         ->and(($this->names)(($this->zipRows)('deals.csv'), 'title'))->toBe(['Engine for Ada'])
         ->and(($this->names)(($this->zipRows)('activities.csv'), 'subject'))->toBe(['Call with Ada'])
         ->and(($this->names)(($this->zipRows)('invoices.csv'), 'number'))->toBe(['INV-2026-0001', 'INV-DRAFT'])
-        ->and(($this->zipRows)('payments.csv'))->toHaveCount(1);
+        ->and(($this->zipRows)('payments.csv'))->toHaveCount(1)
+        ->and(($this->names)(($this->zipRows)('quotes.csv'), 'number'))->toBe(['Q-2026-0001']);
 
-    $dump = ($this->zipEntry)('contacts.csv').($this->zipEntry)('companies.csv').($this->zipEntry)('payments.csv').($this->zipEntry)('invoices.csv');
+    $dump = ($this->zipEntry)('contacts.csv').($this->zipEntry)('companies.csv').($this->zipEntry)('payments.csv').($this->zipEntry)('invoices.csv').($this->zipEntry)('quotes.csv');
 
     expect($dump)->not->toContain('Globex')->not->toContain('Old Lead')->not->toContain('Gone Ltd')->not->toContain('Babbage')
-        ->not->toContain('Erased contact')->not->toContain('globex-payment')->not->toContain('INV-GLOBEX');
+        ->not->toContain('Erased contact')->not->toContain('globex-payment')->not->toContain('INV-GLOBEX')->not->toContain('Q-GLOBEX');
 });
 
 it('writes the README with the frozen time, the ids and no name', function () {
@@ -336,25 +343,26 @@ it('writes the README with the frozen time, the ids and no name', function () {
         ->and($lines[6])->toBe('activities.csv: the activities (calls, meetings, notes, emails).')
         ->and($lines[7])->toStartWith('invoices.csv: the invoices, drafts included, with their amount in ')
         ->and($lines[8])->toBe('payments.csv: the payments and refunds of those invoices.')
-        ->and($lines[9])->toBe('')
-        ->and($lines[10])->toBe('The definitions folder shows how the organization is set up. Its files are for reference: they cannot be imported.')
-        ->and($lines[11])->toBe('definitions/tags.csv: the tags.')
-        ->and($lines[12])->toBe('definitions/company-types.csv: the company types.')
-        ->and($lines[13])->toBe('definitions/contact-custom-fields.csv: the custom fields of contacts, with their type, options and whether they are required or unique.')
-        ->and($lines[14])->toBe('definitions/company-custom-fields.csv: the custom fields of companies, the same way.')
-        ->and($lines[15])->toBe('definitions/pipeline-stages.csv: the stages of the pipeline, in board order, with their win probability.')
-        ->and($lines[16])->toBe('definitions/lost-reasons.csv: the reasons a deal can be lost.')
-        ->and($lines[17])->toBe('definitions/segments.csv: the segments and their rules, written as sentences.')
-        ->and($lines[18])->toBe('definitions/email-templates.csv: the email templates, with their message as HTML.')
-        ->and($lines[19])->toBe('')
-        ->and($lines[20])->toBe('Archived (deleted) contacts, companies, tasks, tags, company types, custom fields and lost reasons are not included.')
-        ->and($lines[21])->toBe('Timestamps are in the organization\'s timezone, named in each header. Calendar dates are not shifted.')
-        ->and($lines)->toHaveCount(23)
-        ->and($lines[22])->toBe('')
+        ->and($lines[9])->toBe('quotes.csv: the quotes, drafts included, with the invoice each one was converted to.')
+        ->and($lines[10])->toBe('')
+        ->and($lines[11])->toBe('The definitions folder shows how the organization is set up. Its files are for reference: they cannot be imported.')
+        ->and($lines[12])->toBe('definitions/tags.csv: the tags.')
+        ->and($lines[13])->toBe('definitions/company-types.csv: the company types.')
+        ->and($lines[14])->toBe('definitions/contact-custom-fields.csv: the custom fields of contacts, with their type, options and whether they are required or unique.')
+        ->and($lines[15])->toBe('definitions/company-custom-fields.csv: the custom fields of companies, the same way.')
+        ->and($lines[16])->toBe('definitions/pipeline-stages.csv: the stages of the pipeline, in board order, with their win probability.')
+        ->and($lines[17])->toBe('definitions/lost-reasons.csv: the reasons a deal can be lost.')
+        ->and($lines[18])->toBe('definitions/segments.csv: the segments and their rules, written as sentences.')
+        ->and($lines[19])->toBe('definitions/email-templates.csv: the email templates, with their message as HTML.')
+        ->and($lines[20])->toBe('')
+        ->and($lines[21])->toBe('Archived (deleted) contacts, companies, tasks, tags, company types, custom fields and lost reasons are not included.')
+        ->and($lines[22])->toBe('Timestamps are in the organization\'s timezone, named in each header. Calendar dates are not shifted.')
+        ->and($lines)->toHaveCount(24)
+        ->and($lines[23])->toBe('')
         ->and(($this->zipEntry)('README.txt'))->not->toContain('Acme')->not->toContain('Ada')->not->toContain('Olga');
 });
 
-it('writes sixteen entries with their header row only for an organization with nothing', function () {
+it('writes seventeen entries with their header row only for an organization with nothing', function () {
     $empty = Organization::factory()->create(['name' => 'Empty']);
     $empty->members()->attach($this->olga->id, ['role' => OrganizationRole::Owner->value]);
     Filament::setTenant($empty);
@@ -415,12 +423,12 @@ it('logs the queued archive with the real row count and no name', function () {
     $expected = Contact::forOrganization($this->acme->id)->count() + Company::forOrganization($this->acme->id)->count()
         + Deal::forOrganization($this->acme->id)->count() + Task::forOrganization($this->acme->id)->count()
         + Activity::forOrganization($this->acme->id)->count() + Invoice::forOrganization($this->acme->id)->count()
-        + InvoicePayment::forOrganization($this->acme->id)->count();
+        + InvoicePayment::forOrganization($this->acme->id)->count() + Quote::forOrganization($this->acme->id)->count();
 
     expect($line['context']['list'])->toBe('everything')
         ->and($line['context']['format'])->toBe('csv')
         ->and($line['context']['rows'])->toBe($expected)
-        ->and($line['context']['rows'])->toBe(8)
+        ->and($line['context']['rows'])->toBe(9)
         ->and(json_encode($line['context']))->not->toContain('Acme')->not->toContain('Ada');
 });
 
@@ -439,4 +447,21 @@ it('builds the URL of the download for the file of the owner', function () {
     $url = DatabaseNotification::where('notifiable_id', $this->olga->id)->sole()->data['actions'][0]['url'];
 
     $this->get($url)->assertOk()->assertHeader('Content-Type', 'application/zip');
+});
+
+it('writes the quotes of the organization it is given, even when another tenant is the one in use', function () {
+    Filament::setTenant($this->globex);
+    $zipPath = tempnam(sys_get_temp_dir(), 'archive').'.zip';
+
+    $total = (new OrganizationArchiveWriter($this->acme->id, 'Europe/Paris', 'USD'))->write($zipPath, ExportFormat::Csv);
+
+    $zip = new ZipArchive;
+    $zip->open($zipPath);
+    $quotes = (string) $zip->getFromName('quotes.csv');
+    $zip->close();
+    unlink($zipPath);
+
+    expect($total)->toBe(9)
+        ->and($quotes)->toContain('Q-2026-0001')
+        ->and($quotes)->not->toContain('Q-GLOBEX');
 });

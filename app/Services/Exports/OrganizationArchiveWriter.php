@@ -11,12 +11,14 @@ use App\Models\CustomField;
 use App\Models\Deal;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
+use App\Models\Quote;
 use App\Models\Task;
 use App\Services\ActivityExportWriter;
 use App\Services\CompanyExportWriter;
 use App\Services\ContactExportWriter;
 use App\Services\DealExportWriter;
 use App\Services\InvoiceExportWriter;
+use App\Services\QuoteExportWriter;
 use App\Services\TaskExportWriter;
 use App\Support\LocalTime;
 use App\Support\TemporaryFile;
@@ -27,11 +29,11 @@ use ZipArchive;
 
 /**
  * Writes every kind of record of one organization to one ZIP (FEAT-221): a `README.txt` and one file per kind
- * (`contacts`, `companies`, `deals`, `tasks`, `activities`, `invoices`, `payments`), all in the chosen format, in this
+ * (`contacts`, `companies`, `deals`, `tasks`, `activities`, `invoices`, `payments`, `quotes`), all in the chosen format, in this
  * order. Each file has the columns of the list export of the same records, written by the same writers, so the contacts
  * and companies files can be imported again and a cell starting with `=`, `+`, `-` or `@` is neutralised the same way.
  * A file is written even when there is no record (header row only). Archived (soft-deleted) contacts, companies and tasks
- * are left out, like in the list exports; the invoices are every status, drafts included. The README names the
+ * are left out, like in the list exports; the invoices and quotes are every status, drafts included. The README names the
  * organization by its id only, never by its name. A `definitions/` folder then holds how the organization is set up (tags,
  * company types, custom fields, pipeline stages, lost reasons, segments, email templates), for reference only: see
  * {@see OrganizationDefinitionsWriter}. Those files are not counted as records.
@@ -59,7 +61,7 @@ class OrganizationArchiveWriter
     /**
      * Writes the ZIP.
      *
-     * @return int The number of records written over the seven record files (the definition files are not counted).
+     * @return int The number of records written over the eight record files (the definition files are not counted).
      */
     public function write(string $zipPath, ExportFormat $format): int
     {
@@ -188,6 +190,9 @@ class OrganizationArchiveWriter
                 ],
                 fn (InvoicePayment $payment): array => $invoices->paymentRow($payment, $format),
             ),
+            'quotes' => fn (string $path): int => (new QuoteExportWriter($this->timezone))->write($path, $format, [
+                Quote::query()->forOrganization($org)->with(['contact', 'company', 'deal', 'creator', 'convertedInvoice'])->lazyById(self::CHUNK_SIZE),
+            ]),
         ];
     }
 
@@ -209,6 +214,7 @@ class OrganizationArchiveWriter
             "activities.{$ext}: the activities (calls, meetings, notes, emails).",
             "invoices.{$ext}: the invoices, drafts included, with their amount in {$this->homeCurrency}.",
             "payments.{$ext}: the payments and refunds of those invoices.",
+            "quotes.{$ext}: the quotes, drafts included, with the invoice each one was converted to.",
             '',
             'The definitions folder shows how the organization is set up. Its files are for reference: they cannot be imported.',
             "definitions/tags.{$ext}: the tags.",

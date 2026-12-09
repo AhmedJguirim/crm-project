@@ -7,11 +7,17 @@ use App\Models\User;
 
 /**
  * See TenantModelPolicy for what each role can do. The status of a quote (sent, accepted, declined, expired, back to
- * draft) is changed by admins, the owner or the quote's creator, like invoices. Conversion and export get their own
- * abilities in later FEAT-119 slices.
+ * draft) is changed by admins, the owner or the quote's creator, like invoices. Exporting is for admins and the owner.
  */
 class QuotePolicy extends TenantModelPolicy
 {
+    protected array $manageAbilities = ['delete', 'restore', 'deleteAny', 'restoreAny', 'export'];
+
+    public function export(User $user): bool
+    {
+        return $this->can($user, 'export', null);
+    }
+
     /**
      * Whether the user may change the status of the quote: admins and the owner, or a member who created it.
      */

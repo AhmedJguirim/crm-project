@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Quotes\Pages;
 
+use App\Filament\Actions\ExportQuotesAction;
 use App\Filament\Resources\Quotes\QuoteResource;
 use App\Filament\Support\Concerns\ResolvesReadableTableRecordKeys;
 use App\Filament\Support\Concerns\SanitizesTableSearch;
@@ -18,6 +19,7 @@ class ListQuotes extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            ExportQuotesAction::forList(),
             CreateAction::make(),
         ];
     }

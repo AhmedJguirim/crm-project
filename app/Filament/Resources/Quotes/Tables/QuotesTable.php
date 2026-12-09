@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Quotes\Tables;
 
 use App\Enums\Currency;
 use App\Enums\QuoteStatus;
+use App\Filament\Actions\ExportQuotesAction;
 use App\Filament\Resources\Companies\CompanyResource;
 use App\Filament\Resources\Contacts\ContactResource;
 use App\Filament\Resources\Deals\DealResource;
@@ -99,6 +100,7 @@ class QuotesTable
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
+                    ExportQuotesAction::forSelection(),
                     DeleteBulkAction::make()->authorizeIndividualRecords(),
                 ]),
             ])
