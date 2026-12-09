@@ -14,6 +14,7 @@ use App\Services\Deals\DealCompany;
 use App\Services\Invoices\InvoiceLedger;
 use App\Services\Invoices\InvoiceLines;
 use App\Services\Invoices\InvoiceNumbers;
+use App\Support\LineMath;
 use App\Support\LocalTime;
 use App\Support\MoneyLimit;
 use App\Support\Tenancy\CurrentOrganization;
@@ -393,7 +394,7 @@ class InvoiceForm
                             ]),
                         TextEntry::make('line_total')
                             ->hiddenLabel()
-                            ->state(fn (Get $get): string => ($cents = InvoiceLines::previewLineCents(self::numberAsString($get('quantity')), self::numberAsString($get('unit_price')))) === null
+                            ->state(fn (Get $get): string => ($cents = LineMath::previewLineCents(self::numberAsString($get('quantity')), self::numberAsString($get('unit_price')))) === null
                                 ? '—'
                                 : number_format($cents / 100, 2)),
                     ])
@@ -547,7 +548,7 @@ class InvoiceForm
             });
         }
 
-        $totals = InvoiceLines::previewTotals(self::linesForService($get('lines')));
+        $totals = LineMath::previewTotals(self::linesForService($get('lines')));
 
         return Number::currency($totals[$part] / 100, self::currencyCode($get('currency')), precision: 2);
     }

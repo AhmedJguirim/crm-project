@@ -10,6 +10,7 @@ use App\Models\Invoice;
 use App\Models\InvoiceLine;
 use App\Models\User;
 use App\Services\Invoices\InvoiceLines;
+use App\Support\LineMath;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Repeater;
 use Illuminate\Support\Carbon;
@@ -245,8 +246,8 @@ test('a member sets a rate on a draft', function () {
 });
 
 test('previewTotals sums per line with the stored rounding and ignores junk', function () {
-    expect(InvoiceLines::previewTotals($this->threeLines))->toBe(['subtotal' => 16000, 'tax' => 2275, 'total' => 18275])
-        ->and(InvoiceLines::previewTotals([invoiceLineState('A', '1', '100.00', 'abc')]))->toBe(['subtotal' => 10000, 'tax' => 0, 'total' => 10000])
-        ->and(InvoiceLines::previewTotals(['junk', invoiceLineState('A', '1', '10.00', '10')]))->toBe(['subtotal' => 1000, 'tax' => 100, 'total' => 1100])
-        ->and(InvoiceLines::previewTotals([]))->toBe(['subtotal' => 0, 'tax' => 0, 'total' => 0]);
+    expect(LineMath::previewTotals($this->threeLines))->toBe(['subtotal' => 16000, 'tax' => 2275, 'total' => 18275])
+        ->and(LineMath::previewTotals([invoiceLineState('A', '1', '100.00', 'abc')]))->toBe(['subtotal' => 10000, 'tax' => 0, 'total' => 10000])
+        ->and(LineMath::previewTotals(['junk', invoiceLineState('A', '1', '10.00', '10')]))->toBe(['subtotal' => 1000, 'tax' => 100, 'total' => 1100])
+        ->and(LineMath::previewTotals([]))->toBe(['subtotal' => 0, 'tax' => 0, 'total' => 0]);
 });
