@@ -1,9 +1,12 @@
 <?php
 
+use App\Enums\ExportFormat;
+use App\Filament\Resources\Contacts\Pages\ListContacts;
 use App\Filament\Resources\Deals\Pages\CreateDeal;
 use App\Filament\Resources\Invoices\Pages\CreateInvoice;
 use App\Filament\Resources\Quotes\Pages\CreateQuote;
 use App\Filament\Support\StateCasts\ScalarDateTimeStateCast;
+use App\Jobs\ExportActivitiesJob;
 use App\Models\Contact;
 use App\Models\Deal;
 use App\Models\Invoice;
@@ -13,6 +16,7 @@ use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Repeater;
 use Filament\Schemas\Components\StateCasts\DateTimeStateCast;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 
 /**
@@ -138,3 +142,92 @@ test('a forged non-date in a live quote date picker never throws and is a valida
     expect($page->errors()->has('data.issued_at'))->toBeTrue()
         ->and(Quote::query()->count())->toBe(0);
 });
+
+test('a number or a boolean counts as empty in get and set', function (mixed $state) {
+    $cast = forgedDatePickerCast();
+
+    expect($cast->get($state))->toBeNull()
+        ->and($cast->set($state))->toBeNull();
+})->with([
+    'huge float' => [1e300],
+    'largest float' => [1e308],
+    'float over int' => [1.0e19],
+    'largest int' => [PHP_INT_MAX],
+    'smallest int' => [PHP_INT_MIN],
+    'unix timestamp' => [1735689600],
+    'small float' => [1.5],
+    'true' => [true],
+    'false' => [false],
+]);
+
+test('a forged huge float in a live invoice date picker never throws and is a validation error', function () {
+    Repeater::fake();
+    config(['app.debug' => true]);
+    $user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
+    $this->actingAs($user);
+    Filament::setTenant($user->personalOrganization());
+    $contact = Contact::factory()->create(['organization_id' => $user->personalOrganization()->id]);
+
+    $page = Livewire::test(CreateInvoice::class)
+        ->fillForm(['contact_id' => $contact->id, 'lines' => [invoiceLineState('A', '1', '100.00')]])
+        ->set('data.issued_at', 1e300)
+        ->call('create');
+
+    expect($page->errors()->has('data.issued_at'))->toBeTrue()
+        ->and(Invoice::query()->count())->toBe(0);
+});
+
+test('a forged huge int in a live quote date picker never throws and is a validation error', function () {
+    Repeater::fake();
+    config(['app.debug' => true]);
+    $user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
+    $this->actingAs($user);
+    Filament::setTenant($user->personalOrganization());
+
+    $page = Livewire::test(CreateQuote::class)
+        ->set('data.issued_at', PHP_INT_MAX)
+        ->call('create');
+
+    expect($page->errors()->has('data.issued_at'))->toBeTrue()
+        ->and(Quote::query()->count())->toBe(0);
+});
+
+test('a forged number in the quote validity date never throws and is a validation error', function (mixed $state) {
+    Repeater::fake();
+    config(['app.debug' => true]);
+    $user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
+    $this->actingAs($user);
+    Filament::setTenant($user->personalOrganization());
+
+    $page = Livewire::test(CreateQuote::class)
+        ->set('data.valid_until', $state)
+        ->call('create');
+
+    expect($page->errors()->has('data.valid_until'))->toBeTrue()
+        ->and(Quote::query()->count())->toBe(0);
+})->with([
+    'huge float' => [1e300],
+    'largest int' => [PHP_INT_MAX],
+    'true' => [true],
+]);
+
+test('a forged number in the activity export dates never throws and exports nothing', function (string $field, mixed $state) {
+    Queue::fake();
+    config(['app.debug' => true]);
+    $user = User::factory()->onboardingCompleted()->withPersonalOrganization()->create();
+    $this->actingAs($user);
+    Filament::setTenant($user->personalOrganization());
+
+    Livewire::test(ListContacts::class)
+        ->mountAction('exportActivities')
+        ->setActionData(['format' => ExportFormat::Xlsx->value, $field => $state])
+        ->callMountedAction()
+        ->assertHasActionErrors([$field]);
+
+    Queue::assertNotPushed(ExportActivitiesJob::class);
+})->with([
+    'from int' => ['from', PHP_INT_MAX],
+    'from float' => ['from', 1e300],
+    'until int' => ['until', PHP_INT_MAX],
+    'until bool' => ['until', true],
+]);

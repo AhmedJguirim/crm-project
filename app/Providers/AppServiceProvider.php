@@ -137,6 +137,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureSingleValueFormFields();
         $this->configureFileUploads();
         $this->configureRepeaters();
+        $this->configureDatePickers();
         $this->configureSecurityLog();
         $this->configureMailLog();
         $this->configureLoginLimits();
@@ -328,6 +329,14 @@ class AppServiceProvider extends ServiceProvider
     protected function configureFileUploads(): void
     {
         FileUploadState::register();
+    }
+
+    /**
+     * Every date picker validates a forged number or boolean as empty instead of letting Laravel's date rules throw (BUG-115).
+     */
+    protected function configureDatePickers(): void
+    {
+        ScalarDateTimeStateCast::registerValidationGuard();
     }
 
     /**

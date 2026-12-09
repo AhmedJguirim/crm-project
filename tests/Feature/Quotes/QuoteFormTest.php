@@ -156,6 +156,14 @@ test('a validity before the issue date is refused', function () {
     ($this->nothingWritten)();
 });
 
+test('a validity before an issue date on the first day of 1970 is refused, never a database error', function () {
+    $page = ($this->createPage)([invoiceLineState()], ['issued_at' => '1970-01-01', 'valid_until' => '1969-12-01'])->call('create');
+
+    expect($page->errors()->get('data.valid_until'))->toBe(["The valid until date can't be before the issue date."]);
+
+    ($this->nothingWritten)();
+});
+
 test('a validity on the issue date is accepted', function () {
     ($this->createPage)([invoiceLineState()], ['issued_at' => '2026-12-09', 'valid_until' => '2026-12-09'])->call('create')->assertHasNoFormErrors();
 
