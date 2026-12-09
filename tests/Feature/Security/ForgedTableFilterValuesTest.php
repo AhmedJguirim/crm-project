@@ -21,6 +21,7 @@ use App\Filament\Resources\Deals\Pages\ListDeals;
 use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Filament\Resources\Invoices\Pages\ListInvoices;
 use App\Filament\Resources\PipelineStages\Pages\ManagePipelineStages;
+use App\Filament\Resources\Quotes\Pages\ListQuotes;
 use App\Filament\Resources\Segments\Pages\ListSegments;
 use App\Filament\Resources\Segments\Pages\ViewSegment;
 use App\Filament\Resources\Segments\RelationManagers\ContactsRelationManager as SegmentContactsRelationManager;
@@ -140,6 +141,7 @@ test('every select filter of every list is a guarded filter and ignores junk', f
     'ListDeals' => [ListDeals::class, true],
     'DealPipeline' => [DealPipeline::class, true],
     'ListInvoices' => [ListInvoices::class, true],
+    'ListQuotes' => [ListQuotes::class, true],
     'ListTasks' => [ListTasks::class, true],
     'ListContacts' => [ListContacts::class, true],
     'ListCompanies' => [ListCompanies::class, true],

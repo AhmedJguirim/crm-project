@@ -6,6 +6,7 @@ use App\Filament\Resources\Contacts\ContactResource;
 use App\Filament\Resources\CustomFields\CustomFieldResource;
 use App\Filament\Resources\Deals\DealResource;
 use App\Filament\Resources\Invoices\InvoiceResource;
+use App\Filament\Resources\Quotes\QuoteResource;
 use App\Filament\Resources\Segments\SegmentResource;
 use App\Filament\Resources\Tags\TagResource;
 use App\Filament\Resources\Tasks\TaskResource;
@@ -29,6 +30,7 @@ dataset('malformed record pages', [
     'deals edit' => [DealResource::class, 'edit'],
     'invoices view' => [InvoiceResource::class, 'view'],
     'invoices edit' => [InvoiceResource::class, 'edit'],
+    'quotes edit' => [QuoteResource::class, 'edit'],
     'segments view' => [SegmentResource::class, 'view'],
     'segments rules' => [SegmentResource::class, 'rules'],
     'companies edit' => [CompanyResource::class, 'edit'],
