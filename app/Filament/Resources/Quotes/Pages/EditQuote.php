@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Quotes\Pages;
 
 use App\Exceptions\LinesRefused;
+use App\Filament\Resources\Quotes\Actions\ConvertQuoteToInvoiceAction;
 use App\Filament\Resources\Quotes\Actions\QuoteStatusActions;
 use App\Filament\Resources\Quotes\QuoteResource;
 use App\Filament\Support\BillingDocumentFields;
@@ -32,6 +33,8 @@ class EditQuote extends EditRecord
     {
         return [
             ...QuoteStatusActions::all(),
+            ConvertQuoteToInvoiceAction::make(),
+            ConvertQuoteToInvoiceAction::viewInvoice(),
             DeleteAction::make(),
         ];
     }
