@@ -3,6 +3,8 @@
 namespace App\Support;
 
 use App\Exceptions\LinesRefused;
+use App\Models\InvoiceLine;
+use App\Models\QuoteLine;
 
 /**
  * The rules and the rounding of the lines of a money document (invoice, quote). Pure: no database, no money
@@ -15,6 +17,35 @@ final class LineMath
     public const MAX_LINES = 100;
 
     public const MAX_CENTS = 9_999_999_999;
+
+    /**
+     * One row per tax rate above 0, from the stored line taxes, lowest rate first; empty when no line is taxed.
+     *
+     * @param  iterable<InvoiceLine|QuoteLine>  $lines
+     * @return list<array{rate: string, tax: string}>
+     */
+    public static function taxBreakdown(iterable $lines): array
+    {
+        $groups = [];
+
+        foreach ($lines as $line) {
+            if ((float) $line->tax_rate <= 0) {
+                continue;
+            }
+
+            $key = number_format((float) $line->tax_rate, 2, '.', '');
+
+            $groups[$key] ??= ['line' => $line, 'cents' => 0];
+            $groups[$key]['cents'] += (int) round((float) $line->line_tax * 100);
+        }
+
+        uksort($groups, fn (string $a, string $b): int => (float) $a <=> (float) $b);
+
+        return array_values(array_map(fn (array $group): array => [
+            'rate' => $group['line']->displayTaxRate(),
+            'tax' => number_format($group['cents'] / 100, 2, '.', ''),
+        ], $groups));
+    }
 
     /**
      * Checks the lines and computes every row in integer cents. `$maxLabel` is the limit already formatted in the

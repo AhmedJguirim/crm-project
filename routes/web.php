@@ -6,6 +6,7 @@ use App\Http\Controllers\DownloadExportController;
 use App\Http\Controllers\InviteAcceptController;
 use App\Http\Controllers\InvoicePdfController;
 use App\Http\Controllers\LegalPageController;
+use App\Http\Controllers\QuotePdfController;
 use App\Http\Controllers\RobotsTxtController;
 use App\Http\Controllers\SitemapController;
 use App\Http\Controllers\TagsController;
@@ -77,6 +78,12 @@ Route::get('/invoices/{invoice}/pdf', InvoicePdfController::class)
     ->where('invoice', '[0-9]{1,18}')
     ->middleware(['auth', 'throttle:invoice-pdf'])
     ->name('invoices.pdf');
+
+// Quote PDF download (FEAT-227): same rules and the same 20/min, 200/h budget as invoice PDFs
+Route::get('/quotes/{quote}/pdf', QuotePdfController::class)
+    ->where('quote', '[0-9]{1,18}')
+    ->middleware(['auth', 'throttle:invoice-pdf'])
+    ->name('quotes.pdf');
 
 // SB-09: the app doesn't use Filament's exporters or importers; their download routes 404 instead of failing on missing tables
 Route::get('filament/exports/{export}/download', fn () => abort(404))->name('filament.exports.download');

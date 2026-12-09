@@ -6,6 +6,7 @@ use App\Enums\Currency;
 use App\Enums\InvoiceStatus;
 use App\Models\Concerns\BelongsToOrganization;
 use App\Observers\InvoiceObserver;
+use App\Support\LineMath;
 use App\Support\LocalTime;
 use App\Support\Reports\HomeAmount;
 use Database\Factories\InvoiceFactory;
@@ -259,25 +260,7 @@ class Invoice extends Model
      */
     public function taxBreakdown(): array
     {
-        $groups = [];
-
-        foreach ($this->displayLines() as $line) {
-            if ((float) $line->tax_rate <= 0) {
-                continue;
-            }
-
-            $key = number_format((float) $line->tax_rate, 2, '.', '');
-
-            $groups[$key] ??= ['line' => $line, 'cents' => 0];
-            $groups[$key]['cents'] += (int) round((float) $line->line_tax * 100);
-        }
-
-        uksort($groups, fn (string $a, string $b): int => (float) $a <=> (float) $b);
-
-        return array_values(array_map(fn (array $group): array => [
-            'rate' => $group['line']->displayTaxRate(),
-            'tax' => number_format($group['cents'] / 100, 2, '.', ''),
-        ], $groups));
+        return LineMath::taxBreakdown($this->displayLines());
     }
 
     public function scopePaid(Builder $query): Builder

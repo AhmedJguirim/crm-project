@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\LinesRefused;
+use App\Models\QuoteLine;
 use App\Support\LineMath;
 
 function lineMathLine(string $quantity, string $unitPrice, ?string $rate = null): array
@@ -92,4 +93,20 @@ test('decimal formats hundredths', function () {
     expect(LineMath::decimal(9999999999))->toBe('99999999.99')
         ->and(LineMath::decimal(3))->toBe('0.03')
         ->and(LineMath::decimal(0))->toBe('0.00');
+});
+
+function lineMathTaxedLine(string $rate, string $tax): QuoteLine
+{
+    return new QuoteLine(['tax_rate' => $rate, 'line_tax' => $tax]);
+}
+
+test('taxBreakdown groups the line taxes by rate, lowest first, and skips untaxed lines', function () {
+    expect(LineMath::taxBreakdown([]))->toBe([])
+        ->and(LineMath::taxBreakdown([lineMathTaxedLine('0.00', '0.00')]))->toBe([])
+        ->and(LineMath::taxBreakdown([
+            lineMathTaxedLine('20.00', '20.00'),
+            lineMathTaxedLine('5.50', '1.38'),
+            lineMathTaxedLine('0.00', '0.00'),
+            lineMathTaxedLine('5.50', '1.37'),
+        ]))->toBe([['rate' => '5.5%', 'tax' => '2.75'], ['rate' => '20%', 'tax' => '20.00']]);
 });

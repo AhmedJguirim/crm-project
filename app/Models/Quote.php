@@ -5,11 +5,13 @@ namespace App\Models;
 use App\Enums\Currency;
 use App\Enums\QuoteStatus;
 use App\Models\Concerns\BelongsToOrganization;
+use App\Support\LineMath;
 use Database\Factories\QuoteFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Number;
 
 /**
  * An offer to a contact or a company, with its own lines and its own `Q-` numbers. A quote is not part of the invoice
@@ -117,6 +119,45 @@ class Quote extends Model
         $cents = (int) round((float) $this->amount * 100) - (int) round((float) $this->tax_total * 100);
 
         return number_format($cents / 100, 2, '.', '');
+    }
+
+    /**
+     * One row per tax rate above 0, from the stored line taxes; empty when no line is taxed.
+     *
+     * @return list<array{rate: string, tax: string}>
+     */
+    public function taxBreakdown(): array
+    {
+        return LineMath::taxBreakdown($this->lines);
+    }
+
+    /**
+     * An amount of this quote in its own currency, always with 2 decimals.
+     */
+    public function formatMoney(float|int|string|null $amount): string
+    {
+        return (string) Number::currency((float) $amount, $this->currency->value, precision: 2);
+    }
+
+    /**
+     * The filled lines of the billed company's current address, in print order: street, "zip city", country. A quote
+     * keeps no copy of the address, so every status reads the live one. Empty without a company.
+     *
+     * @return list<string>
+     */
+    public function billingAddressLines(): array
+    {
+        if ($this->company_id === null) {
+            return [];
+        }
+
+        $address = $this->company?->address;
+
+        return array_values(array_filter([
+            filled($address?->street) ? $address->street : null,
+            trim(($address?->zip ?? '').' '.($address?->city ?? '')),
+            filled($address?->country) ? $address->country : null,
+        ], fn (?string $line): bool => filled($line)));
     }
 
     /**

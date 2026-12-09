@@ -13,10 +13,12 @@ use App\Filament\Support\Filters\RecordKeySelectFilter;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Quote;
+use Filament\Actions\Action;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
+use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -95,6 +97,13 @@ class QuotesTable
                     ->preload(),
             ])
             ->recordActions([
+                Action::make('downloadPdf')
+                    ->authorize('view')
+                    ->label('PDF')
+                    ->icon(Heroicon::OutlinedArrowDownTray)
+                    ->color('gray')
+                    ->url(fn (Quote $record): string => route('quotes.pdf', $record))
+                    ->openUrlInNewTab(),
                 ViewAction::make(),
                 EditAction::make(),
             ])
