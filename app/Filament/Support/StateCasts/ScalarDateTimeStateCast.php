@@ -3,16 +3,25 @@
 namespace App\Filament\Support\StateCasts;
 
 use Carbon\CarbonInterface;
+use Carbon\Exceptions\InvalidFormatException;
 use Filament\Schemas\Components\StateCasts\DateTimeStateCast;
 
 /**
- * Filament's date-picker state cast, made safe for forged state (BUG-43): an array or an object other than a date counts as empty instead of crashing the page, and a string whose calendar day doesn't exist (`2026-02-30`) counts as empty instead of rolling over to the next month (BUG-48). Bound in AppServiceProvider, so every DatePicker and DateTimePicker uses it.
+ * Filament's date-picker state cast, made safe for forged state (BUG-43): an array or an object other than a date counts as empty instead of crashing the page, and a string whose calendar day doesn't exist (`2026-02-30`) counts as empty instead of rolling over to the next month (BUG-48), and a string Carbon can't read (`not-a-date`) counts as empty in `get()` as in `set()`, so a live picker never throws on it (BUG-114). Bound in AppServiceProvider, so every DatePicker and DateTimePicker uses it.
  */
 final class ScalarDateTimeStateCast extends DateTimeStateCast
 {
     public function get(mixed $state): ?string
     {
-        return self::isCastable($state) ? parent::get($state) : null;
+        if (! self::isCastable($state)) {
+            return null;
+        }
+
+        try {
+            return parent::get($state);
+        } catch (InvalidFormatException) {
+            return null;
+        }
     }
 
     public function set(mixed $state): ?string
